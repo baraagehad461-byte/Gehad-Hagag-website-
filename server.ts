@@ -1,0 +1,812 @@
+import express, { Request, Response } from 'express';
+import { createServer as createViteServer } from 'vite';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
+import * as dotenv from 'dotenv';
+import { adminAuth } from './src/lib/firebase-admin.ts';
+import {
+  AuthRequest,
+  requireAuth,
+  requireRoles,
+  syncAuthenticatedUser,
+} from './src/middleware/auth.ts';
+import {
+  bulkUpdateBooks,
+  deleteArticleRecord,
+  deleteSeriesRecord,
+  exportDatabaseBackupJson,
+  getAdminCompleteData,
+  getAnalyticsReport,
+  getBookById,
+  getBookFileById,
+  getPublicBootstrapData,
+  manageAdminInvitation,
+  mergeOrDeleteCategory,
+  recordAnalyticsEvent,
+  recordUploadedFile,
+  resolvePublicSlugRedirect,
+  saveArticleRecord,
+  saveBookRecord,
+  saveCategoryRecord,
+  saveSeriesRecord,
+  softDeleteOrRestoreBook,
+  updateAdminUserStatus,
+  updateAuthorProfileRecord,
+  updateSiteSettingsRecord,
+} from './src/db/repository.ts';
+
+dotenv.config();
+
+const UPLOAD_ROOT = path.resolve(process.cwd(), 'uploads');
+const COVERS_DIR = path.join(UPLOAD_ROOT, 'covers');
+const PDFS_DIR = path.join(UPLOAD_ROOT, 'pdfs');
+const ARCHIVE_DIR = path.join(UPLOAD_ROOT, 'archive');
+
+for (const dir of [UPLOAD_ROOT, COVERS_DIR, PDFS_DIR, ARCHIVE_DIR]) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+}
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    const uploadType = String(req.body.uploadType || 'cover');
+    if (uploadType === 'pdf' || file.mimetype === 'application/pdf') {
+      cb(null, PDFS_DIR);
+    } else if (uploadType === 'archive') {
+      cb(null, ARCHIVE_DIR);
+    } else {
+      cb(null, COVERS_DIR);
+    }
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase() || (file.mimetype === 'application/pdf' ? '.pdf' : '.jpg');
+    const safeExt = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.bin';
+    cb(null, `${Date.now()}-${crypto.randomUUID()}${safeExt}`);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: {
+    fileSize: 80 * 1024 * 1024, // 80 MB max for large Arabic PDF books
+  },
+  fileFilter: (_req, file, cb) => {
+    const allowedMimes = [
+      'application/pdf',
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+    ];
+    if (allowedMimes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('نوع الملف غير مدعوم. يُسمح فقط بملفات PDF والصور (JPG, PNG, WEBP).'));
+    }
+  },
+});
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  app.use(express.json({ limit: '10mb' }));
+
+  // Serve public cover images and portraits with safe caching headers
+  app.use(
+    '/uploads/covers',
+    express.static(COVERS_DIR, {
+      maxAge: '7d',
+      fallthrough: false,
+    })
+  );
+  app.use(
+    '/uploads/archive',
+    express.static(ARCHIVE_DIR, {
+      maxAge: '1d',
+      fallthrough: false,
+    })
+  );
+
+  // Dynamic robots.txt
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+    const content = [
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /admin',
+      'Disallow: /api/',
+      `Sitemap: ${baseUrl.replace(/\/$/, '')}/sitemap.xml`,
+    ].join('\n');
+    res.type('text/plain').send(content);
+  });
+
+  // Dynamic XML Sitemap for Google Search indexing
+  app.get('/sitemap.xml', async (req: Request, res: Response) => {
+    try {
+      const baseUrl = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(
+        /\/$/,
+        ''
+      );
+      const data = await getPublicBootstrapData();
+
+      const urls: Array<{ loc: string; priority: string }> = [
+        { loc: `${baseUrl}/`, priority: '1.0' },
+        { loc: `${baseUrl}/books`, priority: '0.9' },
+        { loc: `${baseUrl}/series`, priority: '0.8' },
+        { loc: `${baseUrl}/about`, priority: '0.8' },
+        { loc: `${baseUrl}/contact`, priority: '0.6' },
+      ];
+
+      for (const b of data.books) {
+        urls.push({
+          loc: `${baseUrl}/book/${encodeURIComponent(b.slug)}`,
+          priority: '0.9',
+        });
+      }
+      for (const c of data.categories) {
+        urls.push({
+          loc: `${baseUrl}/category/${encodeURIComponent(c.slug)}`,
+          priority: '0.7',
+        });
+      }
+      for (const s of data.series) {
+        urls.push({
+          loc: `${baseUrl}/series/${encodeURIComponent(s.slug)}`,
+          priority: '0.8',
+        });
+      }
+
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls
+  .map(
+    (u) => `  <url>
+    <loc>${u.loc}</loc>
+    <priority>${u.priority}</priority>
+  </url>`
+  )
+  .join('\n')}
+</urlset>`;
+
+      res.header('Content-Type', 'application/xml; charset=utf-8').send(xml);
+    } catch (error) {
+      console.error('Failed to generate sitemap:', error);
+      res.status(500).send('Error generating sitemap');
+    }
+  });
+
+  // Public bootstrap endpoint
+  app.get('/api/public/bootstrap', async (_req: Request, res: Response) => {
+    try {
+      const data = await getPublicBootstrapData();
+      res.json(data);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'تعذر تحميل بيانات الموقع.' });
+    }
+  });
+
+  // Public slug redirect resolution
+  app.get('/api/public/redirect', async (req: Request, res: Response) => {
+    try {
+      const entityType = String(req.query.type || 'book');
+      const slug = String(req.query.slug || '');
+      if (!slug) return res.json({ newSlug: null });
+      const newSlug = await resolvePublicSlugRedirect(entityType, slug);
+      res.json({ newSlug });
+    } catch {
+      res.json({ newSlug: null });
+    }
+  });
+
+  // Public privacy-conscious analytics tracking endpoint
+  app.post('/api/public/analytics', async (req: Request, res: Response) => {
+    try {
+      const { eventType, path: pagePath, bookId, categoryId, seriesId, sessionId, referrer } =
+        req.body || {};
+      const validTypes = ['page_view', 'book_view', 'reader_open', 'book_download'];
+      if (!validTypes.includes(eventType)) {
+        return res.status(400).json({ error: 'نوع الحدث غير صالح.' });
+      }
+
+      const ua = String(req.headers['user-agent'] || '');
+      let deviceType = 'سطح مكتب';
+      if (/mobile|android|iphone/i.test(ua)) {
+        deviceType = 'هاتف محمول';
+      } else if (/ipad|tablet/i.test(ua)) {
+        deviceType = 'جهاز لوحي';
+      }
+
+      // Privacy-preserving daily visitor hash (does not store raw IP)
+      const ipHeader = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'local');
+      const daySalt = new Date().toISOString().slice(0, 10);
+      const visitorHash = crypto
+        .createHash('sha256')
+        .update(`${ipHeader}-${ua}-${daySalt}`)
+        .digest('hex')
+        .slice(0, 16);
+
+      const acceptLang = String(req.headers['accept-language'] || '');
+      let country = 'مصر';
+      if (acceptLang.includes('ar-SA')) country = 'السعودية';
+      else if (acceptLang.includes('ar-AE')) country = 'الإمارات';
+      else if (acceptLang.includes('ar-MA')) country = 'المغرب';
+      else if (acceptLang.includes('ar-KW')) country = 'الكويت';
+      else if (acceptLang.includes('ar-JO')) country = 'الأردن';
+
+      const result = await recordAnalyticsEvent({
+        eventType,
+        path: pagePath,
+        bookId: bookId ? Number(bookId) : null,
+        categoryId: categoryId ? Number(categoryId) : null,
+        seriesId: seriesId ? Number(seriesId) : null,
+        sessionId: sessionId ? String(sessionId) : visitorHash,
+        visitorHash,
+        referrer: referrer || 'زيارة مباشرة',
+        deviceType,
+        country,
+      });
+
+      res.json({ ok: true, ...result });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'تعذر تسجيل الحدث.' });
+    }
+  });
+
+  // Helper to check optional admin token on PDF endpoints (so admins can preview drafts)
+  async function isCallerAdmin(req: Request): Promise<boolean> {
+    try {
+      const authHeader = req.headers.authorization || (req.query.token ? `Bearer ${req.query.token}` : '');
+      if (!authHeader || !String(authHeader).startsWith('Bearer ')) return false;
+      const token = String(authHeader).split('Bearer ')[1];
+      const decoded = await adminAuth.verifyIdToken(token);
+      const dbUser = await syncAuthenticatedUser(decoded);
+      return dbUser.isActive && ['super_admin', 'admin', 'editor'].includes(dbUser.role);
+    } catch {
+      return false;
+    }
+  }
+
+  // Protected PDF Reader Stream Route
+  app.get('/api/books/:id/read-pdf', async (req: Request, res: Response) => {
+    try {
+      const bookId = Number(req.params.id);
+      if (!bookId) return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
+
+      const book = await getBookById(bookId);
+      if (!book || book.deletedAt) {
+        return res.status(404).json({ error: 'الكتاب غير موجود.' });
+      }
+
+      const adminPreview = await isCallerAdmin(req);
+      if (!adminPreview) {
+        if (book.status !== 'published') {
+          return res.status(403).json({ error: 'هذا الكتاب غير منشور للجمهور حالياً.' });
+        }
+        if (!book.allowReading) {
+          return res.status(403).json({ error: 'القراءة الإلكترونية المباشرة غير مفعّلة لهذا الكتاب.' });
+        }
+      }
+
+      if (!book.pdfFileId) {
+        return res.status(404).json({ error: 'لم يتم رفع ملف PDF لهذا الكتاب بعد.' });
+      }
+
+      const fileRecord = await getBookFileById(book.pdfFileId);
+      if (!fileRecord) {
+        return res.status(404).json({ error: 'سجل ملف الـ PDF غير موجود.' });
+      }
+
+      const filePath = path.join(PDFS_DIR, path.basename(fileRecord.storageKey));
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: 'ملف الـ PDF غير متوفر في وحدة التخزين.' });
+      }
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(filePath);
+    } catch (error: any) {
+      console.error('Error streaming PDF for reading:', error);
+      res.status(500).json({ error: 'تعذر فتح ملف الـ PDF للقراءة.' });
+    }
+  });
+
+  // Protected PDF Download Route
+  app.get('/api/books/:id/download-pdf', async (req: Request, res: Response) => {
+    try {
+      const bookId = Number(req.params.id);
+      if (!bookId) return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
+
+      const book = await getBookById(bookId);
+      if (!book || book.deletedAt) {
+        return res.status(404).json({ error: 'الكتاب غير موجود.' });
+      }
+
+      const adminPreview = await isCallerAdmin(req);
+      if (!adminPreview) {
+        if (book.status !== 'published') {
+          return res.status(403).json({ error: 'هذا الكتاب غير منشور للجمهور.' });
+        }
+        if (!book.allowDownload) {
+          return res.status(403).json({ error: 'تحميل النسخة الرقمية غير متاح لهذا الكتاب.' });
+        }
+      }
+
+      if (!book.pdfFileId) {
+        return res.status(404).json({ error: 'لا يوجد ملف PDF مرفق لهذا الكتاب.' });
+      }
+
+      const fileRecord = await getBookFileById(book.pdfFileId);
+      if (!fileRecord) {
+        return res.status(404).json({ error: 'ملف الكتاب غير موجود.' });
+      }
+
+      const filePath = path.join(PDFS_DIR, path.basename(fileRecord.storageKey));
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: 'ملف الـ PDF غير موجود على الخادم.' });
+      }
+
+      const safeTitle = book.title.replace(/[^\p{L}\p{N}\s_-]/gu, '').trim() || 'كتاب-جهاد-حجاج';
+      const encodedName = encodeURIComponent(`${safeTitle} - الكاتب جهاد حجاج.pdf`);
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="book-${book.id}.pdf"; filename*=UTF-8''${encodedName}`
+      );
+      res.sendFile(filePath);
+    } catch (error: any) {
+      console.error('Error downloading PDF:', error);
+      res.status(500).json({ error: 'تعذر تحميل ملف الـ PDF.' });
+    }
+  });
+
+  // Authenticated User Profile & Role Verification
+  app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
+    res.json({ user: req.dbUser });
+  });
+
+  // Admin Overview & Complete CMS State
+  app.get(
+    '/api/admin/overview',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (_req: AuthRequest, res: Response) => {
+      try {
+        const [cmsData, analytics30d] = await Promise.all([
+          getAdminCompleteData(),
+          getAnalyticsReport({ period: '30d' }),
+        ]);
+        res.json({ ...cmsData, analytics30d });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر جلب بيانات لوحة التحكم.' });
+      }
+    }
+  );
+
+  // Admin File Upload (Cover, Portrait, PDF, Archive Scan)
+  app.post(
+    '/api/admin/upload',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    (req: AuthRequest, res: Response) => {
+      upload.single('file')(req, res, async (err: any) => {
+        if (err) {
+          return res.status(400).json({
+            error: err.message || 'فشل رفع الملف. يرجى التحقق من نوع وحجم الملف.',
+          });
+        }
+        if (!req.file) {
+          return res.status(400).json({ error: 'لم يتم اختيار أي ملف للرفع.' });
+        }
+
+        try {
+          const uploadType = (req.body.uploadType || 'cover') as 'pdf' | 'cover' | 'archive';
+          const bookId = req.body.bookId ? Number(req.body.bookId) : null;
+
+          const fileRecord = await recordUploadedFile({
+            bookId,
+            fileType: uploadType,
+            originalName: req.file.originalname,
+            storageKey: req.file.filename,
+            mimeType: req.file.mimetype,
+            sizeBytes: req.file.size,
+            uploadedByUid: req.dbUser!.uid,
+          });
+
+          let publicUrl = '';
+          if (uploadType === 'cover') {
+            publicUrl = `/uploads/covers/${req.file.filename}`;
+          } else if (uploadType === 'archive') {
+            publicUrl = `/uploads/archive/${req.file.filename}`;
+          }
+
+          res.json({
+            file: fileRecord,
+            publicUrl,
+          });
+        } catch (error: any) {
+          res.status(500).json({ error: error.message || 'تعذر حفظ بيانات الملف.' });
+        }
+      });
+    }
+  );
+
+  // Create or Update Book
+  app.post(
+    '/api/admin/books',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const body = req.body || {};
+        if (!body.title || !String(body.title).trim()) {
+          return res.status(400).json({ error: 'عنوان الكتاب حقل إلزامي.' });
+        }
+
+        const bookId = await saveBookRecord(body, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true, bookId });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حفظ الكتاب.' });
+      }
+    }
+  );
+
+  // Soft-Delete, Restore, or Permanently Delete Book
+  app.post(
+    '/api/admin/books/:id/action',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const bookId = Number(req.params.id);
+        const action = req.body.action as 'soft_delete' | 'restore' | 'permanent_delete';
+        if (!['soft_delete', 'restore', 'permanent_delete'].includes(action)) {
+          return res.status(400).json({ error: 'الإجراء المطلوب غير صالح.' });
+        }
+        if (action === 'permanent_delete' && req.dbUser!.role !== 'super_admin') {
+          return res
+            .status(403)
+            .json({ error: 'الحذف النهائي متاح فقط للمدير العام (Super Admin).' });
+        }
+
+        await softDeleteOrRestoreBook(bookId, action, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر تنفيذ الإجراء.' });
+      }
+    }
+  );
+
+  // Bulk Update Books
+  app.post(
+    '/api/admin/books/bulk',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const { bookIds, operation } = req.body || {};
+        if (!Array.isArray(bookIds) || bookIds.length === 0) {
+          return res.status(400).json({ error: 'يرجى تحديد كتاب واحد على الأقل.' });
+        }
+        await bulkUpdateBooks(bookIds.map(Number), operation, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر تنفيذ العملية الجماعية.' });
+      }
+    }
+  );
+
+  // Bulk CSV Import
+  app.post(
+    '/api/admin/books/import-csv',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const { rows, publishImmediately } = req.body || {};
+        if (!Array.isArray(rows) || rows.length === 0) {
+          return res.status(400).json({ error: 'لا توجد صفوف صالحة للاستيراد.' });
+        }
+
+        let importedCount = 0;
+        for (const row of rows) {
+          if (!row.title || !String(row.title).trim()) continue;
+          await saveBookRecord(
+            {
+              title: String(row.title).trim(),
+              subtitle: row.subtitle ? String(row.subtitle).trim() : null,
+              shortDescription: row.shortDescription ? String(row.shortDescription).trim() : null,
+              fullDescription: row.fullDescription ? String(row.fullDescription).trim() : null,
+              publicationYear: row.publicationYear ? Number(row.publicationYear) : null,
+              publisher: row.publisher ? String(row.publisher).trim() : null,
+              pageCount: row.pageCount ? Number(row.pageCount) : null,
+              isbn: row.isbn ? String(row.isbn).trim() : null,
+              status: publishImmediately ? 'published' : 'draft',
+              allowReading: row.allowReading !== false,
+              allowDownload: row.allowDownload !== false,
+              categoryIds: Array.isArray(row.categoryIds) ? row.categoryIds : [],
+            },
+            {
+              uid: req.dbUser!.uid,
+              email: req.dbUser!.email,
+            }
+          );
+          importedCount += 1;
+        }
+
+        res.json({ ok: true, importedCount });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر استيراد ملف الكتب.' });
+      }
+    }
+  );
+
+  // Save Category
+  app.post(
+    '/api/admin/categories',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (!req.body?.name?.trim()) {
+          return res.status(400).json({ error: 'اسم التصنيف مطلوب.' });
+        }
+        const categoryId = await saveCategoryRecord(req.body, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true, categoryId });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حفظ التصنيف.' });
+      }
+    }
+  );
+
+  // Merge or Delete Category
+  app.post(
+    '/api/admin/categories/:id/delete',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const categoryId = Number(req.params.id);
+        const targetCategoryId = req.body?.targetCategoryId
+          ? Number(req.body.targetCategoryId)
+          : null;
+        await mergeOrDeleteCategory(categoryId, targetCategoryId, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حذف التصنيف.' });
+      }
+    }
+  );
+
+  // Save Series
+  app.post(
+    '/api/admin/series',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (!req.body?.title?.trim()) {
+          return res.status(400).json({ error: 'عنوان السلسلة مطلوب.' });
+        }
+        const seriesId = await saveSeriesRecord(req.body, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true, seriesId });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حفظ السلسلة.' });
+      }
+    }
+  );
+
+  // Delete Series
+  app.delete(
+    '/api/admin/series/:id',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        await deleteSeriesRecord(Number(req.params.id), {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حذف السلسلة.' });
+      }
+    }
+  );
+
+  // Update Site & Homepage Settings
+  app.post(
+    '/api/admin/settings',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const updated = await updateSiteSettingsRecord(req.body || {}, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true, settings: updated });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر تحديث إعدادات الموقع.' });
+      }
+    }
+  );
+
+  // Update Author Biography & Profile
+  app.post(
+    '/api/admin/author-profile',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const updated = await updateAuthorProfileRecord(req.body || {}, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true, authorProfile: updated });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حفظ السيرة الذاتية.' });
+      }
+    }
+  );
+
+  // Save Journalistic Archive Article
+  app.post(
+    '/api/admin/articles',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (!req.body?.title?.trim()) {
+          return res.status(400).json({ error: 'عنوان المقال مطلوب.' });
+        }
+        const articleId = await saveArticleRecord(req.body, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true, articleId });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حفظ المقال الأرشيفي.' });
+      }
+    }
+  );
+
+  // Delete Journalistic Archive Article
+  app.delete(
+    '/api/admin/articles/:id',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        await deleteArticleRecord(Number(req.params.id), {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حذف المقال.' });
+      }
+    }
+  );
+
+  // Analytics & Reporting API
+  app.get(
+    '/api/admin/analytics',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const period = (req.query.period as any) || '30d';
+        const from = req.query.from ? String(req.query.from) : undefined;
+        const to = req.query.to ? String(req.query.to) : undefined;
+        const report = await getAnalyticsReport({ period, from, to });
+        res.json(report);
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر جلب تقارير التحليلات.' });
+      }
+    }
+  );
+
+  // Multi-Admin Management (Super Admin Only)
+  app.post(
+    '/api/admin/users/invite',
+    requireAuth,
+    requireRoles(['super_admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const { email, role } = req.body || {};
+        if (!email || !String(email).includes('@')) {
+          return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+        }
+        if (!['super_admin', 'admin', 'editor'].includes(role)) {
+          return res.status(400).json({ error: 'الدور المحدد غير صالح.' });
+        }
+        await manageAdminInvitation(
+          { email: String(email), role },
+          { uid: req.dbUser!.uid, email: req.dbUser!.email }
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر إرسال الدعوة.' });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/admin/users/:id',
+    requireAuth,
+    requireRoles(['super_admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        await updateAdminUserStatus(Number(req.params.id), req.body || {}, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر تعديل صلاحية المستخدم.' });
+      }
+    }
+  );
+
+  // Full Database JSON Backup Export (Super Admin Only)
+  app.get(
+    '/api/admin/backup/export',
+    requireAuth,
+    requireRoles(['super_admin']),
+    async (_req: AuthRequest, res: Response) => {
+      try {
+        const backup = await exportDatabaseBackupJson();
+        const filename = `gehad-hagag-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.send(JSON.stringify(backup, null, 2));
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر تصدير النسخة الاحتياطية.' });
+      }
+    }
+  );
+
+  // Vite middleware for development or static serving in production
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

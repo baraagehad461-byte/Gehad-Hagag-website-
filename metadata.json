@@ -1,0 +1,6 @@
+{
+  "name": "الكاتب جهاد حجاج — الموقع الرسمي والمكتبة الرقمية",
+  "description": "الموقع الشخصي الرسمي والمكتبة الرقمية الشاملة لمؤلفات الكاتب الصحفي والمؤلف جهاد حجاج.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
