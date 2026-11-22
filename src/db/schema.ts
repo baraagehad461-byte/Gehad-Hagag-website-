@@ -202,6 +202,16 @@ export const slugRedirects = pgTable('slug_redirects', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const newsletterSubscribers = pgTable('newsletter_subscribers', {
+  id: serial('id').primaryKey(),
+  email: text('email').notNull().unique(),
+  name: text('name'),
+  status: text('status').notNull().default('active'), // 'active' | 'unsubscribed'
+  sourcePath: text('source_path'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const booksRelations = relations(books, ({ many }) => ({
   bookCategories: many(bookCategories),
   seriesBooks: many(seriesBooks),

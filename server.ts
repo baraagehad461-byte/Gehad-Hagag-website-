@@ -15,6 +15,7 @@ import {
 import {
   bulkUpdateBooks,
   deleteArticleRecord,
+  deleteNewsletterSubscriber,
   deleteSeriesRecord,
   exportDatabaseBackupJson,
   getAdminCompleteData,
@@ -22,6 +23,7 @@ import {
   getBookById,
   getBookFileById,
   getPublicBootstrapData,
+  listNewsletterSubscribers,
   manageAdminInvitation,
   mergeOrDeleteCategory,
   recordAnalyticsEvent,
@@ -32,8 +34,10 @@ import {
   saveCategoryRecord,
   saveSeriesRecord,
   softDeleteOrRestoreBook,
+  subscribeToNewsletter,
   updateAdminUserStatus,
   updateAuthorProfileRecord,
+  updateNewsletterSubscriberStatus,
   updateSiteSettingsRecord,
 } from './src/db/repository.ts';
 
@@ -252,6 +256,25 @@ ${urls
       res.json({ ok: true, ...result });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'تعذر تسجيل الحدث.' });
+    }
+  });
+
+  // Public Newsletter Subscription Endpoint
+  app.post('/api/public/newsletter/subscribe', async (req: Request, res: Response) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const name = req.body?.name ? String(req.body.name).trim() : null;
+      const sourcePath = req.body?.sourcePath ? String(req.body.sourcePath).trim() : '/';
+
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+      if (!email || email.length > 180 || !emailRegex.test(email)) {
+        return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+      }
+
+      const result = await subscribeToNewsletter({ email, name, sourcePath });
+      res.json({ ok: true, status: result.status, message: result.message });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'تعذر تسجيل الاشتراك حالياً.' });
     }
   });
 
@@ -767,6 +790,78 @@ ${urls
         res.json({ ok: true });
       } catch (error: any) {
         res.status(500).json({ error: error.message || 'تعذر تعديل صلاحية المستخدم.' });
+      }
+    }
+  );
+
+  // Newsletter Subscribers Admin Endpoints
+  app.patch(
+    '/api/admin/newsletter/:id',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const status = req.body?.status;
+        if (!['active', 'unsubscribed'].includes(status)) {
+          return res.status(400).json({ error: 'حالة الاشتراك غير صالحة.' });
+        }
+        const updated = await updateNewsletterSubscriberStatus(Number(req.params.id), status, {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true, subscriber: updated });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر تحديث حالة المشترك.' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/newsletter/:id',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        await deleteNewsletterSubscriber(Number(req.params.id), {
+          uid: req.dbUser!.uid,
+          email: req.dbUser!.email,
+        });
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر حذف المشترك.' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/admin/newsletter/export',
+    requireAuth,
+    requireRoles(['super_admin', 'admin']),
+    async (_req: AuthRequest, res: Response) => {
+      try {
+        const subscribers = await listNewsletterSubscribers();
+        const escapeCsv = (val: string | null | undefined) => {
+          const safe = String(val ?? '').replace(/"/g, '""');
+          return `"${safe}"`;
+        };
+        const header = ['البريد الإلكتروني', 'الاسم', 'الحالة', 'تاريخ الاشتراك'].map(escapeCsv).join(',');
+        const rows = subscribers.map((sub) =>
+          [
+            sub.email,
+            sub.name || '',
+            sub.status === 'active' ? 'نشط' : 'ملغي',
+            new Date(sub.createdAt).toISOString().slice(0, 10),
+          ]
+            .map(escapeCsv)
+            .join(',')
+        );
+        const csvContent = '\uFEFF' + [header, ...rows].join('\n');
+        const filename = `gehad-hagag-newsletter-${new Date().toISOString().slice(0, 10)}.csv`;
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.send(csvContent);
+      } catch (error: any) {
+        res.status(500).json({ error: error.message || 'تعذر تصدير قائمة المشتركين.' });
       }
     }
   );

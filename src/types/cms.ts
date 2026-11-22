@@ -178,3 +178,13 @@ export interface AnalyticsReportData {
   referrers: Array<{ label: string; count: number }>;
   countries: Array<{ label: string; count: number }>;
 }
+
+export interface NewsletterSubscriberItem {
+  id: number;
+  email: string;
+  name: string | null;
+  status: 'active' | 'unsubscribed';
+  sourcePath: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

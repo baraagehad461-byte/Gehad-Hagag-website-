@@ -21,6 +21,7 @@ import {
   bookFiles,
   books,
   categories,
+  newsletterSubscribers,
   series,
   seriesBooks,
   siteSettings,
@@ -66,20 +67,20 @@ export async function ensureInitialSystemDefaults() {
     if (existingSettings.length === 0) {
       await db.insert(siteSettings).values({
         siteName: 'الكاتب جهاد حجاج',
-        authorTitle: 'كاتب صحفي ومؤلف',
+        authorTitle: 'كاتب صحفي ومفكر إسلامي',
         heroIntro:
-          'الموقع الرسمي والمكتبة الرقمية الشاملة لمؤلفات الكاتب الصحفي والمؤلف جهاد حجاج؛ يضم إصداراته في السيرة النبوية، قصص الأنبياء والصحابة، التاريخ الإسلامي والعربي، والفكر والثقافة.',
+          'الموقع الرسمي والمكتبة الرقمية الشاملة لمؤلفات الكاتب الصحفي والمفكر الإسلامي جهاد حجاج؛ يضم إصداراته في السيرة النبوية، وقصص الأنبياء والصحابة، والتاريخ الإسلامي والعربي، والكتب التربوية والثقافية.',
         heroPrimaryCta: 'استكشف المؤلفات',
         heroSecondaryCta: 'عن الكاتب',
         contactEmail: '',
-        contactPhone: '',
+        contactPhone: '01002485679',
         contactLocation: 'مصر',
         socialLinksJson: JSON.stringify({
           facebook: '',
           twitter: '',
           youtube: '',
           telegram: '',
-          whatsapp: '',
+          whatsapp: 'https://wa.me/201002485679?s=t',
         }),
         footerText: 'جميع الحقوق محفوظة © الموقع الرسمي للكاتب جهاد حجاج.',
         sectionsConfigJson: JSON.stringify(DEFAULT_SECTIONS_CONFIG),
@@ -93,13 +94,47 @@ export async function ensureInitialSystemDefaults() {
     if (existingProfile.length === 0) {
       await db.insert(authorProfile).values({
         shortBio:
-          'جهاد حجاج — كاتب صحفي ومؤلف مصري، قدّم للمكتبة العربية العديد من المؤلفات والسلاسل في السيرة النبوية والتاريخ الإسلامي وتراجم الأعلام والفكر الثقافي.',
+          'الكاتب الصحفي والمفكر الإسلامي جهاد محمد حجاج؛ عضو المكتب الدائم للكتاب الأفريقيين والآسيويين، وعضو اتحاد كتاب مصر، وعضو اتحاد كتاب الأمم المتحدة، وعضو جمعية اللسان العربي بجامعة الدول العربية؛ صدر له أكثر من مائتي كتاب، إضافةً إلى عشرات الكتب التي ما زالت تحت الطبع.',
         fullBio:
-          'يمكنك من خلال لوحة التحكم تحرير السيرة الذاتية التفصيلية للكاتب جهاد حجاج، وإضافة المحطات المهنية والصحفية والإنجازات الأدبية والصور الرسمية.',
-        literaryBackground: '',
-        journalisticBackground: '',
-        milestonesJson: JSON.stringify([]),
-        achievementsJson: JSON.stringify([]),
+          'الكاتب الصحفي والمفكر الإسلامي جهاد محمد حجاج\n\nولد في الرابع والعشرين من نوفمبر من عام ١٩٦٧م، والتحق بكُتّاب القرية لحفظ القرآن الكريم، مما جعله يعشق اللغة وجمال الألفاظ وتذوّق المعاني، وأثّر ذلك فيه فنبت فيه الإبداع، فأحبّ الكلمة ونظم منها أشعاراً جميلة وهو في المرحلة الابتدائية، وأخذ يواصل المسير إلى أن فاز بلقب «شاعر الغربية الأول» وهو في المرحلة الإعدادية.\n\nوبعد أن أتمّ المرحلة الثانوية التحق بلجنة النصوص بالإذاعة، وعمل مُعدّاً للبرامج بالإذاعة ثم بالتليفزيون، ثم عمل محرراً بجريدة «أخبار الغربية» ثم بجريدة «اللواء العربي». ثم واصل مسيرته في التأليف إلى أن صدر له عشرات الكتب، أولها كتاب «القدس تاج العرب» عام ٢٠٠٠م.\n\nالتحق باتحاد كتاب مصر تحت عضوية رقم ٢٥١٣ بإجماع لجنة التصويت، ثم التحق بالمكتب الدائم للكتاب الأفريقيين والآسيويين بعضوية رقم ٤٣٤٣ بموافقة أكثر من ثلاثين دولة على جودة أعماله، ثم التحق باتحاد كتاب الأمم المتحدة بإجماع الاتحادات الدولية التابعة له، وهو عضو جمعية اللسان العربي بجامعة الدول العربية.\n\nوما زال العطاء مستمراً إلى أن صدر له أكثر من مائتي كتاب، بالإضافة إلى عشرات الكتب التي ما زالت تحت الطبع، وله العديد من الأفكار التي تصلح لأي أمة أو دولة في أي عصر أو زمان.',
+        literaryBackground:
+          'بدأت موهبته الأدبية منذ المرحلة الابتدائية بنظم الشعر وتذوّق جماليات اللغة العربية بعد حفظه القرآن الكريم في كُتّاب القرية، وفاز بلقب «شاعر الغربية الأول» في المرحلة الإعدادية، وانطلقت مؤلفاته بكتاب «القدس تاج العرب» عام ٢٠٠٠م لتتجاوز مائتي كتاب منشور وعشرات الكتب تحت الطبع.',
+        journalisticBackground:
+          'التحق بلجنة النصوص بالإذاعة بعد إتمام المرحلة الثانوية، وعمل مُعدّاً للبرامج بالإذاعة ثم بالتليفزيون، كما عمل محرراً صحفياً بجريدة «أخبار الغربية» ثم بجريدة «اللواء العربي»، وشارك في هيئات أدبية وثقافية عربية ودولية.',
+        milestonesJson: JSON.stringify([
+          {
+            year: '٢٤ نوفمبر ١٩٦٧م',
+            title: 'الميلاد والنشأة القرآنية',
+            description:
+              'ولد في الرابع والعشرين من نوفمبر عام ١٩٦٧م، والتحق بكُتّاب القرية لحفظ القرآن الكريم مما رسّخ عشقه للغة العربية وتذوّق معانيها.',
+          },
+          {
+            year: 'المرحلة الابتدائية والإعدادية',
+            title: 'الموهبة الشعرية ولقب «شاعر الغربية الأول»',
+            description:
+              'نظم الشعر في المرحلة الابتدائية وواصل إبداعه حتى فاز بلقب «شاعر الغربية الأول» في المرحلة الإعدادية.',
+          },
+          {
+            year: 'بعد المرحلة الثانوية',
+            title: 'العمل الإذاعي والتليفزيوني والصحفي',
+            description:
+              'التحق بلجنة النصوص بالإذاعة، وعمل مُعدّاً للبرامج بالإذاعة ثم بالتليفزيون، ومحرراً بجريدة «أخبار الغربية» ثم بجريدة «اللواء العربي».',
+          },
+          {
+            year: '٢٠٠٠م — حتى الآن',
+            title: 'مسيرة التأليف والعضويات الدولية',
+            description:
+              'بدأها بإصدار كتاب «القدس تاج العرب» عام ٢٠٠٠م، واستمر العطاء ليتجاوز مائتي كتاب منشور، إلى جانب عضوياته في اتحاد كتاب مصر والكتاب الأفريقيين والآسيويين واتحاد كتاب الأمم المتحدة وجمعية اللسان العربي.',
+          },
+        ]),
+        achievementsJson: JSON.stringify([
+          'عضو اتحاد كتاب مصر (عضوية رقم ٢٥١٣ بإجماع لجنة التصويت)',
+          'عضو المكتب الدائم للكتاب الأفريقيين والآسيويين (عضوية رقم ٤٣٤٣ بموافقة أكثر من ثلاثين دولة على جودة أعماله)',
+          'عضو اتحاد كتاب الأمم المتحدة (بإجماع الاتحادات الدولية التابعة له)',
+          'عضو جمعية اللسان العربي بجامعة الدول العربية',
+          'الفوز بلقب «شاعر الغربية الأول» في المرحلة الإعدادية',
+          'إصدار أكثر من مائتي كتاب بدءاً من كتاب «القدس تاج العرب» عام ٢٠٠٠م، إضافة إلى عشرات الكتب تحت الطبع',
+        ]),
         mediaGalleryJson: JSON.stringify([]),
       });
     }
@@ -284,6 +319,7 @@ export async function getAdminCompleteData() {
       allUsers,
       allInvitations,
       recentAuditLogs,
+      allSubscribers,
     ] = await Promise.all([
       db.select().from(siteSettings).limit(1),
       db.select().from(authorProfile).limit(1),
@@ -297,6 +333,7 @@ export async function getAdminCompleteData() {
       db.select().from(users).orderBy(asc(users.id)),
       db.select().from(adminInvitations).orderBy(desc(adminInvitations.createdAt)),
       db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(50),
+      db.select().from(newsletterSubscribers).orderBy(desc(newsletterSubscribers.createdAt)),
     ]);
 
     const fileMap = new Map(allFiles.map((f) => [f.id, f]));
@@ -383,6 +420,7 @@ export async function getAdminCompleteData() {
       users: allUsers,
       invitations: allInvitations,
       auditLogs: recentAuditLogs,
+      newsletterSubscribers: allSubscribers,
       warnings,
     };
   } catch (error) {
@@ -958,7 +996,7 @@ export async function updateSiteSettingsRecord(
       .update(siteSettings)
       .set({
         siteName: input.siteName?.trim() || 'الكاتب جهاد حجاج',
-        authorTitle: input.authorTitle?.trim() || 'كاتب صحفي ومؤلف',
+        authorTitle: input.authorTitle?.trim() || 'كاتب صحفي ومفكر إسلامي',
         heroIntro: input.heroIntro ?? existing[0].heroIntro,
         heroPrimaryCta: input.heroPrimaryCta?.trim() || 'استكشف المؤلفات',
         heroSecondaryCta: input.heroSecondaryCta?.trim() || 'عن الكاتب',
@@ -1485,6 +1523,7 @@ export async function exportDatabaseBackupJson() {
       bookCategoriesData,
       seriesBooksData,
       articlesData,
+      subscribersData,
     ] = await Promise.all([
       db.select().from(siteSettings),
       db.select().from(authorProfile),
@@ -1494,6 +1533,7 @@ export async function exportDatabaseBackupJson() {
       db.select().from(bookCategories),
       db.select().from(seriesBooks),
       db.select().from(articles),
+      db.select().from(newsletterSubscribers),
     ]);
 
     return {
@@ -1509,10 +1549,148 @@ export async function exportDatabaseBackupJson() {
         bookCategories: bookCategoriesData,
         seriesBooks: seriesBooksData,
         articles: articlesData,
+        newsletterSubscribers: subscribersData,
       },
     };
   } catch (error) {
     console.error('Failed to export backup:', error);
     throw new Error('تعذر تصدير النسخة الاحتياطية.', { cause: error });
+  }
+}
+
+export async function subscribeToNewsletter(input: {
+  email: string;
+  name?: string | null;
+  sourcePath?: string | null;
+}) {
+  try {
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanName = input.name?.trim() ? input.name.trim().slice(0, 120) : null;
+    const cleanSourcePath = input.sourcePath?.trim() ? input.sourcePath.trim().slice(0, 200) : '/';
+
+    const existing = await db
+      .select()
+      .from(newsletterSubscribers)
+      .where(eq(newsletterSubscribers.email, cleanEmail))
+      .limit(1);
+
+    if (existing.length > 0) {
+      const subscriber = existing[0];
+      if (subscriber.status === 'active') {
+        return {
+          status: 'already_subscribed' as const,
+          message: 'هذا البريد الإلكتروني مشترك بالفعل في القائمة البريدية.',
+          subscriber,
+        };
+      }
+
+      const [reactivated] = await db
+        .update(newsletterSubscribers)
+        .set({
+          status: 'active',
+          name: cleanName ?? subscriber.name,
+          sourcePath: cleanSourcePath,
+          updatedAt: new Date(),
+        })
+        .where(eq(newsletterSubscribers.id, subscriber.id))
+        .returning();
+
+      return {
+        status: 'resubscribed' as const,
+        message: 'تمت إعادة تفعيل اشتراكك في القائمة البريدية بنجاح.',
+        subscriber: reactivated,
+      };
+    }
+
+    const [created] = await db
+      .insert(newsletterSubscribers)
+      .values({
+        email: cleanEmail,
+        name: cleanName,
+        status: 'active',
+        sourcePath: cleanSourcePath,
+      })
+      .returning();
+
+    return {
+      status: 'subscribed' as const,
+      message: 'تم اشتراكك بنجاح! ستصلك تنبيهات أحدث إصدارات الكاتب جهاد حجاج.',
+      subscriber: created,
+    };
+  } catch (error) {
+    console.error('Failed to subscribe to newsletter:', error);
+    throw new Error('تعذر تسجيل الاشتراك في القائمة البريدية حالياً.', { cause: error });
+  }
+}
+
+export async function listNewsletterSubscribers() {
+  try {
+    return await db
+      .select()
+      .from(newsletterSubscribers)
+      .orderBy(desc(newsletterSubscribers.createdAt));
+  } catch (error) {
+    console.error('Failed to list newsletter subscribers:', error);
+    throw new Error('تعذر جلب قائمة المشتركين.', { cause: error });
+  }
+}
+
+export async function updateNewsletterSubscriberStatus(
+  id: number,
+  status: 'active' | 'unsubscribed',
+  actor: { uid: string; email: string }
+) {
+  try {
+    const [updated] = await db
+      .update(newsletterSubscribers)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(newsletterSubscribers.id, id))
+      .returning();
+
+    if (!updated) {
+      throw new Error('المشترك غير موجود.');
+    }
+
+    await logAuditAction({
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      action: status === 'active' ? 'تفعيل مشترك بريدياً' : 'إلغاء اشتراك بريدياً',
+      entityType: 'newsletter_subscriber',
+      entityId: id,
+      details: `البريد: ${updated.email}`,
+    });
+
+    return updated;
+  } catch (error: any) {
+    console.error('Failed to update newsletter subscriber:', error);
+    throw new Error(error.message || 'تعذر تحديث حالة المشترك.', { cause: error });
+  }
+}
+
+export async function deleteNewsletterSubscriber(
+  id: number,
+  actor: { uid: string; email: string }
+) {
+  try {
+    const [deleted] = await db
+      .delete(newsletterSubscribers)
+      .where(eq(newsletterSubscribers.id, id))
+      .returning();
+
+    if (!deleted) {
+      throw new Error('المشترك غير موجود.');
+    }
+
+    await logAuditAction({
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      action: 'حذف مشترك من القائمة البريدية',
+      entityType: 'newsletter_subscriber',
+      entityId: id,
+      details: `البريد: ${deleted.email}`,
+    });
+  } catch (error: any) {
+    console.error('Failed to delete newsletter subscriber:', error);
+    throw new Error(error.message || 'تعذر حذف المشترك.', { cause: error });
   }
 }

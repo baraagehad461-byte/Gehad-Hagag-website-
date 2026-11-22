@@ -20,6 +20,8 @@ import {
   Check,
   ExternalLink,
   FileText,
+  Loader2,
+  MessageCircle,
 } from 'lucide-react';
 import {
   ArticleItem,
@@ -98,6 +100,59 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
   // Contact form local feedback state
   const [contactForm, setContactForm] = useState({ name: '', email: '', subject: '', message: '' });
   const [contactSubmitted, setContactSubmitted] = useState(false);
+
+  // Footer Newsletter Subscription state
+  const [newsletterName, setNewsletterName] = useState('');
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterLoading, setNewsletterLoading] = useState(false);
+  const [newsletterFeedback, setNewsletterFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedEmail = newsletterEmail.trim();
+    if (!trimmedEmail) {
+      setNewsletterFeedback({ type: 'error', text: 'يرجى إدخال بريدك الإلكتروني أولاً.' });
+      return;
+    }
+
+    setNewsletterLoading(true);
+    setNewsletterFeedback(null);
+    try {
+      const res = await fetch('/api/public/newsletter/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: trimmedEmail,
+          name: newsletterName.trim() || null,
+          sourcePath: typeof window !== 'undefined' ? window.location.pathname : '/',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'تعذر تسجيل الاشتراك في القائمة البريدية.');
+      }
+      setNewsletterFeedback({
+        type: 'success',
+        text:
+          data.message ||
+          'تم اشتراكك بنجاح! ستصلك تنبيهات أحدث إصدارات الكاتب جهاد حجاج.',
+      });
+      if (data.status !== 'already_subscribed') {
+        setNewsletterEmail('');
+        setNewsletterName('');
+      }
+    } catch (err: any) {
+      setNewsletterFeedback({
+        type: 'error',
+        text: err.message || 'حدث خطأ أثناء التسجيل، يرجى المحاولة مرة أخرى.',
+      });
+    } finally {
+      setNewsletterLoading(false);
+    }
+  };
 
   // Sync category slug when route changes
   React.useEffect(() => {
@@ -452,7 +507,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                           {/* Right Column (RTL): Editorial Brand & Intro */}
                           <div className="lg:col-span-7 flex flex-col justify-center">
                             <p className="text-xs sm:text-sm text-[#D4BE94] mb-3 tracking-normal">
-                              {settings.authorTitle || 'كاتب صحفي ومؤلف'}
+                              {settings.authorTitle || 'كاتب صحفي ومفكر إسلامي'}
                             </p>
 
                             <h1 className="font-editorial text-4xl sm:text-5xl lg:text-6xl font-bold text-[#F5F0E6] leading-tight">
@@ -535,10 +590,10 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                                     الموقع الشخصي الرسمي
                                   </p>
                                   <h2 className="font-editorial text-2xl sm:text-3xl font-bold text-[#F5F0E6] whitespace-nowrap">
-                                    الكاتب جهاد{'\u00A0'}حجاج
+                                    للكاتب جهاد{'\u00A0'}حجاج
                                   </h2>
                                   <p className="text-xs text-[#D4BE94]/80 mt-2 max-w-xs leading-relaxed">
-                                    كاتب صحفي ومؤلف — المكتبة الرقمية الرسمية للمؤلفات والإصدارات
+                                    {settings.authorTitle || 'كاتب صحفي ومفكر إسلامي'}
                                   </p>
                                 </div>
                               )}
@@ -1746,7 +1801,26 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   {settings.contactPhone && (
                     <div className="flex items-center gap-3">
                       <Phone className="w-4 h-4 text-[#193D33] dark:text-[#C8AA72] shrink-0" />
-                      <span className="tabular-nums">{settings.contactPhone}</span>
+                      <a
+                        href={`tel:${settings.contactPhone}`}
+                        dir="ltr"
+                        className="tabular-nums hover:underline"
+                      >
+                        {settings.contactPhone}
+                      </a>
+                    </div>
+                  )}
+                  {socialLinks.whatsapp && (
+                    <div className="pt-2">
+                      <a
+                        href={socialLinks.whatsapp}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-4 h-4 text-[#D4BE94] shrink-0" />
+                        <span>تواصل مباشر عبر واتساب</span>
+                      </a>
                     </div>
                   )}
                   {settings.contactLocation && (
@@ -1863,6 +1937,98 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
       {/* Editorial Footer */}
       <footer className="bg-[#193D33] text-[#F5F0E6] border-t border-[#B2945D]/30 mt-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+          {/* Mailing List Subscription Section */}
+          <div className="bg-[#122D25] border border-[#B2945D]/35 rounded-sm p-6 sm:p-8 mb-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-5 space-y-2">
+                <div className="inline-flex items-center gap-2 text-xs font-medium text-[#D4BE94]">
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>القائمة البريدية الرسمية</span>
+                </div>
+                <h2 className="font-editorial text-2xl sm:text-3xl font-bold text-[#F5F0E6] leading-snug">
+                  تابع أحدث إصدارات الكاتب{' '}
+                  <span className="whitespace-nowrap">جهاد{'\u00A0'}حجاج</span>
+                </h2>
+                <p className="text-xs sm:text-sm text-[#D4BE94]/90 leading-relaxed">
+                  اشترك ببريدك الإلكتروني ليصلك إشعار فور صدور الكتب والمؤلفات والسلاسل الجديدة في المكتبة الرقمية.
+                </p>
+              </div>
+
+              <div className="lg:col-span-7">
+                <form
+                  onSubmit={handleNewsletterSubmit}
+                  className="grid grid-cols-1 sm:grid-cols-12 gap-3"
+                >
+                  <div className="sm:col-span-4">
+                    <label htmlFor="footer-newsletter-name" className="sr-only">
+                      الاسم (اختياري)
+                    </label>
+                    <input
+                      id="footer-newsletter-name"
+                      type="text"
+                      value={newsletterName}
+                      onChange={(e) => setNewsletterName(e.target.value)}
+                      placeholder="الاسم (اختياري)"
+                      disabled={newsletterLoading}
+                      className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-[#193D33] text-[#F5F0E6] placeholder-[#D4BE94]/60 border border-[#B2945D]/40 focus:border-[#D4BE94] focus:outline-none rounded-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-5">
+                    <label htmlFor="footer-newsletter-email" className="sr-only">
+                      البريد الإلكتروني
+                    </label>
+                    <input
+                      id="footer-newsletter-email"
+                      type="email"
+                      required
+                      dir="ltr"
+                      value={newsletterEmail}
+                      onChange={(e) => setNewsletterEmail(e.target.value)}
+                      placeholder="name@example.com"
+                      disabled={newsletterLoading}
+                      className="w-full px-3.5 py-2.5 text-xs sm:text-sm text-right bg-[#193D33] text-[#F5F0E6] placeholder-[#D4BE94]/60 border border-[#B2945D]/40 focus:border-[#D4BE94] focus:outline-none rounded-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <button
+                      type="submit"
+                      disabled={newsletterLoading}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold bg-[#B2945D] text-[#193D33] hover:bg-[#D4BE94] disabled:opacity-60 rounded-sm transition-colors whitespace-nowrap"
+                    >
+                      {newsletterLoading ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                          <span>جاري التسجيل...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mail className="w-4 h-4 shrink-0" />
+                          <span>اشترك الآن</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+
+                {newsletterFeedback && (
+                  <div
+                    role="status"
+                    className={`mt-3 px-3.5 py-2.5 rounded-sm text-xs flex items-center gap-2 ${
+                      newsletterFeedback.type === 'success'
+                        ? 'bg-emerald-950/60 border border-emerald-400/40 text-emerald-100'
+                        : 'bg-red-950/60 border border-red-400/40 text-red-100'
+                    }`}
+                  >
+                    {newsletterFeedback.type === 'success' && (
+                      <Check className="w-4 h-4 text-emerald-300 shrink-0" />
+                    )}
+                    <span>{newsletterFeedback.text}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-8 border-b border-[#B2945D]/20">
             <div className="md:col-span-5 space-y-3">
               <BrandLogo
@@ -1952,29 +2118,44 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 </button>
               </div>
 
-              {/* Social Links if configured */}
-              {Object.values(socialLinks).some(Boolean) && (
-                <div className="pt-2 flex flex-wrap gap-3 text-xs text-[#D4BE94]">
-                  {socialLinks.facebook && (
-                    <a href={socialLinks.facebook} target="_blank" rel="noreferrer" className="hover:underline">
-                      فيسبوك
-                    </a>
+              {/* Direct WhatsApp & Social Links if configured */}
+              {(socialLinks.whatsapp || settings.contactPhone || Object.values(socialLinks).some(Boolean)) && (
+                <div className="pt-2 space-y-2.5 text-xs text-[#D4BE94]">
+                  {socialLinks.whatsapp && (
+                    <div>
+                      <a
+                        href={socialLinks.whatsapp}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 px-3 py-2 rounded-sm bg-[#B2945D] text-[#193D33] font-semibold hover:bg-[#D4BE94] transition-colors"
+                      >
+                        <MessageCircle className="w-4 h-4 shrink-0" />
+                        <span>واتساب مباشر{settings.contactPhone ? ` (${settings.contactPhone})` : ''}</span>
+                      </a>
+                    </div>
                   )}
-                  {socialLinks.twitter && (
-                    <a href={socialLinks.twitter} target="_blank" rel="noreferrer" className="hover:underline">
-                      إكس (تويتر)
-                    </a>
-                  )}
-                  {socialLinks.youtube && (
-                    <a href={socialLinks.youtube} target="_blank" rel="noreferrer" className="hover:underline">
-                      يوتيوب
-                    </a>
-                  )}
-                  {socialLinks.telegram && (
-                    <a href={socialLinks.telegram} target="_blank" rel="noreferrer" className="hover:underline">
-                      تيليجرام
-                    </a>
-                  )}
+                  <div className="flex flex-wrap gap-3">
+                    {socialLinks.facebook && (
+                      <a href={socialLinks.facebook} target="_blank" rel="noreferrer" className="hover:underline">
+                        فيسبوك
+                      </a>
+                    )}
+                    {socialLinks.twitter && (
+                      <a href={socialLinks.twitter} target="_blank" rel="noreferrer" className="hover:underline">
+                        إكس (تويتر)
+                      </a>
+                    )}
+                    {socialLinks.youtube && (
+                      <a href={socialLinks.youtube} target="_blank" rel="noreferrer" className="hover:underline">
+                        يوتيوب
+                      </a>
+                    )}
+                    {socialLinks.telegram && (
+                      <a href={socialLinks.telegram} target="_blank" rel="noreferrer" className="hover:underline">
+                        تيليجرام
+                      </a>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

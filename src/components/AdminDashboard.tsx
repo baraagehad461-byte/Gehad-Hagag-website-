@@ -22,6 +22,7 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
+  Mail,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -43,6 +44,7 @@ import {
   BookItem,
   CategoryItem,
   HomepageSectionConfig,
+  NewsletterSubscriberItem,
   SeriesItem,
   SiteSettingsData,
 } from '../types/cms.ts';
@@ -58,6 +60,7 @@ export type AdminTab =
   | 'homepage'
   | 'biography'
   | 'articles'
+  | 'newsletter'
   | 'users';
 
 interface AdminDashboardProps {
@@ -96,6 +99,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [usersList, setUsersList] = useState<AdminUserItem[]>([]);
   const [invitations, setInvitations] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [subscribers, setSubscribers] = useState<NewsletterSubscriberItem[]>([]);
   const [warnings, setWarnings] = useState<Array<{ id: string; message: string; severity: string }>>([]);
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [profileForm, setProfileForm] = useState<AuthorProfileData | null>(null);
@@ -188,6 +192,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setUsersList(data.users || []);
       setInvitations(data.invitations || []);
       setAuditLogs(data.auditLogs || []);
+      setSubscribers(data.newsletterSubscribers || []);
       setWarnings(data.warnings || []);
       if (data.settings) setSettingsForm(data.settings);
       if (data.authorProfile) setProfileForm(data.authorProfile);
@@ -597,6 +602,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'homepage', label: 'الرئيسية والإعدادات', icon: Settings },
     { id: 'biography', label: 'السيرة الذاتية للكاتب', icon: FileText },
     { id: 'articles', label: 'الأرشيف الصحفي (خاص)', icon: Archive },
+    { id: 'newsletter', label: 'القائمة البريدية', icon: Mail },
     { id: 'users', label: 'المديرون والنسخ والدليل', icon: Users },
   ];
 
@@ -2490,6 +2496,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="w-full px-3 py-2 text-xs bg-white border border-[#DDD5C4] rounded-sm"
                   />
                 </div>
+                {(() => {
+                  let socials: Record<string, string> = {};
+                  try {
+                    socials = JSON.parse(settingsForm.socialLinksJson || '{}');
+                  } catch {
+                    socials = {};
+                  }
+                  const updateSocial = (key: string, val: string) => {
+                    setSettingsForm({
+                      ...settingsForm,
+                      socialLinksJson: JSON.stringify({ ...socials, [key]: val }),
+                    });
+                  };
+                  return (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">
+                          رابط الواتساب المباشر (WhatsApp)
+                        </label>
+                        <input
+                          type="url"
+                          dir="ltr"
+                          placeholder="https://wa.me/201002485679"
+                          value={socials.whatsapp || ''}
+                          onChange={(e) => updateSocial('whatsapp', e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-[#DDD5C4] rounded-sm text-left"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">
+                          رابط صفحة فيسبوك (اختياري)
+                        </label>
+                        <input
+                          type="url"
+                          dir="ltr"
+                          value={socials.facebook || ''}
+                          onChange={(e) => updateSocial('facebook', e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-[#DDD5C4] rounded-sm text-left"
+                        />
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Homepage Sections Ordering & Visibility */}
@@ -2942,6 +2991,165 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TAB 8.5: NEWSLETTER SUBSCRIBERS ==================== */}
+          {activeTab === 'newsletter' && (
+            <div className="space-y-6">
+              <div className="bg-[#FAF7F0] border border-[#DDD5C4] p-6 rounded-sm flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-editorial text-2xl font-bold">
+                    المشتركون في القائمة البريدية
+                  </h2>
+                  <p className="text-xs text-[#5C5D57] mt-1">
+                    قائمة الزوار المسجلين لمتابعة آخر إصدارات الكاتب جهاد{'\u00A0'}حجاج، مع إمكانية تصديرها كملف CSV.
+                  </p>
+                </div>
+                {['super_admin', 'admin'].includes(currentUser.role) && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await fetch('/api/admin/newsletter/export', {
+                          headers: { Authorization: `Bearer ${authToken}` },
+                        });
+                        if (!res.ok) throw new Error('تعذر تصدير القائمة.');
+                        const blob = await res.blob();
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `gehad-hagag-newsletter-${new Date().toISOString().slice(0, 10)}.csv`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                      } catch (err: any) {
+                        showNotice(err.message || 'تعذر التصدير.', 'error');
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-[#193D33] text-[#F5F0E6] rounded-sm"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>تصدير المشتركين (CSV)</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
+                <div className="bg-[#FAF7F0] border border-[#DDD5C4] p-4 rounded-sm">
+                  <div className="text-xs text-[#5C5D57]">إجمالي المسجلين</div>
+                  <div className="text-2xl font-bold text-[#193D33] mt-1">
+                    {subscribers.length}
+                  </div>
+                </div>
+                <div className="bg-[#FAF7F0] border border-[#DDD5C4] p-4 rounded-sm">
+                  <div className="text-xs text-[#5C5D57]">مشتركون نشطون</div>
+                  <div className="text-2xl font-bold text-emerald-800 mt-1">
+                    {subscribers.filter((s) => s.status === 'active').length}
+                  </div>
+                </div>
+                <div className="bg-[#FAF7F0] border border-[#DDD5C4] p-4 rounded-sm">
+                  <div className="text-xs text-[#5C5D57]">ملغى اشتراكهم</div>
+                  <div className="text-2xl font-bold text-[#5C5D57] mt-1">
+                    {subscribers.filter((s) => s.status !== 'active').length}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-[#FAF7F0] border border-[#DDD5C4] rounded-sm overflow-hidden">
+                {subscribers.length === 0 ? (
+                  <div className="p-10 text-center text-xs text-[#5C5D57]">
+                    لا يوجد مشتركون في القائمة البريدية بعد. بمجرد اشتراك الزوار من أسفل الصفحة ستظهر بياناتهم هنا.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-xs">
+                      <thead className="bg-[#EFE9DC] text-[#262724] border-b border-[#DDD5C4]">
+                        <tr>
+                          <th className="py-3 px-4 font-semibold">البريد الإلكتروني</th>
+                          <th className="py-3 px-4 font-semibold">الاسم</th>
+                          <th className="py-3 px-4 font-semibold">الحالة</th>
+                          <th className="py-3 px-4 font-semibold">تاريخ الاشتراك</th>
+                          <th className="py-3 px-4 font-semibold">إجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#DDD5C4]">
+                        {subscribers.map((sub) => (
+                          <tr key={sub.id} className="hover:bg-[#F5F0E6]/60">
+                            <td className="py-3 px-4 font-medium" dir="ltr">
+                              <span className="inline-block text-right">{sub.email}</span>
+                            </td>
+                            <td className="py-3 px-4 text-[#5C5D57]">
+                              {sub.name || '—'}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-sm text-[11px] font-medium ${
+                                  sub.status === 'active'
+                                    ? 'bg-emerald-950/10 text-emerald-800 border border-emerald-700/20'
+                                    : 'bg-stone-200 text-stone-700'
+                                }`}
+                              >
+                                {sub.status === 'active' ? 'نشط' : 'ملغي'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-[#5C5D57] tabular-nums">
+                              {formatArabicDate(sub.createdAt)}
+                            </td>
+                            <td className="py-3 px-4">
+                              {['super_admin', 'admin'].includes(currentUser.role) ? (
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        const nextStatus =
+                                          sub.status === 'active' ? 'unsubscribed' : 'active';
+                                        await apiFetch(`/api/admin/newsletter/${sub.id}`, {
+                                          method: 'PATCH',
+                                          body: JSON.stringify({ status: nextStatus }),
+                                        });
+                                        showNotice('تم تحديث حالة المشترك.');
+                                        await loadAdminOverview();
+                                      } catch (err: any) {
+                                        showNotice(err.message, 'error');
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 bg-[#EFE9DC] hover:bg-[#DDD5C4] rounded-sm"
+                                  >
+                                    {sub.status === 'active' ? 'إلغاء التفعيل' : 'إعادة تفعيل'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="حذف المشترك"
+                                    onClick={async () => {
+                                      try {
+                                        await apiFetch(`/api/admin/newsletter/${sub.id}`, {
+                                          method: 'DELETE',
+                                        });
+                                        showNotice('تم حذف المشترك من القائمة.');
+                                        await loadAdminOverview();
+                                      } catch (err: any) {
+                                        showNotice(err.message, 'error');
+                                      }
+                                    }}
+                                    className="p-1.5 text-red-700 hover:bg-red-50 rounded-sm"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[#5C5D57]">عرض فقط</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -70,7 +70,7 @@ export const SeoHead: React.FC<SeoHeadProps> = ({
         '@id': `${origin}/#author`,
         name: 'جهاد حجاج',
         honorificPrefix: 'الكاتب',
-        jobTitle: 'كاتب صحفي ومؤلف',
+        jobTitle: 'كاتب صحفي ومفكر إسلامي',
         url: origin,
       },
     ];
