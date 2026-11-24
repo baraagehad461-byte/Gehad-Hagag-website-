@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Download,
@@ -35,7 +35,6 @@ import {
 } from '../types/cms.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { BookCard } from './BookCard.tsx';
-import { matchesArabicSearch } from '../lib/arabic-utils.ts';
 
 export type PublicRoute =
   | { page: 'home' }
@@ -225,6 +224,44 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
       .slice(0, 8);
   }, [books]);
 
+  const activeSearch = route.page === 'books' ? searchQuery.trim() : '';
+  const [searchResult, setSearchResult] = useState<{
+    query: string;
+    ids: Set<number> | null;
+  } | null>(null);
+  const currentSearchResult = searchResult?.query === activeSearch ? searchResult : null;
+  const searchPending = Boolean(activeSearch && !currentSearchResult);
+  const searchFailed = currentSearchResult?.ids === null;
+
+  useEffect(() => {
+    if (!activeSearch) {
+      setSearchResult(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: activeSearch });
+        const response = await fetch(`/api/public/books?${params}`, { signal: controller.signal });
+        if (!response.ok) throw new Error('Book search failed');
+        const { bookIds } = (await response.json()) as { bookIds: number[] };
+        if (!controller.signal.aborted) {
+          setSearchResult({ query: activeSearch, ids: new Set(bookIds) });
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSearchResult({ query: activeSearch, ids: null });
+        }
+      }
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeSearch, books]);
+
   const filteredBooks = useMemo(() => {
     let list = [...books];
 
@@ -240,20 +277,8 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
       );
     }
 
-    if (searchQuery.trim()) {
-      list = list.filter((b) =>
-        matchesArabicSearch(searchQuery, [
-          b.title,
-          b.subtitle,
-          b.shortDescription,
-          b.fullDescription,
-          b.keywords,
-          b.publisher,
-          b.publicationYear,
-          ...(b.categories?.map((c) => c.name) || []),
-          ...(b.seriesLinks?.map((s) => s.seriesTitle) || []),
-        ])
-      );
+    if (activeSearch) {
+      list = list.filter((book) => currentSearchResult?.ids?.has(book.id));
     }
 
     list.sort((a, b) => {
@@ -279,7 +304,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
     });
 
     return list;
-  }, [books, selectedCategorySlug, selectedSeriesSlug, searchQuery, sortBy]);
+  }, [books, selectedCategorySlug, selectedSeriesSlug, activeSearch, currentSearchResult, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredBooks.length / BOOKS_PER_PAGE));
   const paginatedBooks = filteredBooks.slice(
@@ -1025,7 +1050,11 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
 
             {/* Results Summary */}
             <div className="flex items-center justify-between text-xs text-[#5C5D57] dark:text-[#A6A8A0] mb-6 tabular-nums">
-              <span>إجمالي النتائج المطابقة: {filteredBooks.length} كتاب</span>
+              <span role="status">
+                {searchPending ? 'جاري البحث في الكتب…'
+                  : searchFailed ? 'تعذر البحث في الكتب. جرّب تاني.'
+                  : `إجمالي النتائج المطابقة: ${filteredBooks.length} كتاب`}
+              </span>
               {(searchQuery || selectedCategorySlug !== 'all' || selectedSeriesSlug !== 'all') && (
                 <button
                   type="button"
@@ -1043,7 +1072,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
             </div>
 
             {/* Books Grid or Empty State */}
-            {paginatedBooks.length > 0 ? (
+            {searchPending || searchFailed ? null : paginatedBooks.length > 0 ? (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                   {paginatedBooks.map((book) => (

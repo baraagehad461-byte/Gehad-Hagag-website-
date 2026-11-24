@@ -228,16 +228,6 @@ export default function App() {
       const matched = books.find((b) => b.slug === publicRoute.slug);
       if (matched) {
         trackEvent('book_view', { path, bookId: matched.id });
-      } else {
-        // Check if slug was changed and has a redirect
-        fetch(`/api/public/redirect?type=book&slug=${encodeURIComponent(publicRoute.slug)}`)
-          .then((r) => r.json())
-          .then((d) => {
-            if (d?.newSlug) {
-              handleNavigatePublic({ page: 'book_detail', slug: d.newSlug });
-            }
-          })
-          .catch(() => {});
       }
     } else {
       trackEvent('page_view', { path });
@@ -265,46 +255,48 @@ export default function App() {
     }
 
     const slug = publicRoute.slug;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setDetailBook((prev) => (prev && prev.slug === slug ? prev : null));
     setDetailError(null);
     setDetailLoading(true);
 
     (async () => {
       try {
-        const res = await fetch(`/api/public/books/${encodeURIComponent(slug)}`);
-        if (cancelled) return;
+        const res = await fetch(`/api/public/books/${encodeURIComponent(slug)}`, { signal });
+        if (signal.aborted) return;
         if (res.status === 404) {
           // The slug may have been renamed; follow the server-side redirect.
           try {
             const redirectRes = await fetch(
-              `/api/public/redirect?type=book&slug=${encodeURIComponent(slug)}`
+              `/api/public/redirect?type=book&slug=${encodeURIComponent(slug)}`,
+              { signal }
             );
             const redirectData = await redirectRes.json();
-            if (!cancelled && redirectData?.newSlug && redirectData.newSlug !== slug) {
+            if (!signal.aborted && redirectData?.newSlug && redirectData.newSlug !== slug) {
               handleNavigatePublic({ page: 'book_detail', slug: redirectData.newSlug });
               return;
             }
           } catch {
             // Ignore redirect lookup failures and show the not-found state.
           }
-          if (!cancelled) setDetailError('not_found');
+          if (!signal.aborted) setDetailError('not_found');
           return;
         }
         if (!res.ok) {
           throw new Error('تعذر تحميل تفاصيل الكتاب الكاملة.');
         }
         const data = await res.json();
-        if (!cancelled) setDetailBook(data?.book ?? null);
+        if (!signal.aborted) setDetailBook(data?.book ?? null);
       } catch (err: any) {
-        if (!cancelled) setDetailError(err?.message || 'تعذر تحميل تفاصيل الكتاب الكاملة.');
+        if (!signal.aborted) setDetailError(err?.message || 'تعذر تحميل تفاصيل الكتاب الكاملة.');
       } finally {
-        if (!cancelled) setDetailLoading(false);
+        if (!signal.aborted) setDetailLoading(false);
       }
     })();
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [isAdminView, publicRoute]);
 

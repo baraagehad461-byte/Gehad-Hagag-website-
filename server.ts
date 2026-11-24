@@ -6,6 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import * as dotenv from 'dotenv';
+import { matchesArabicSearch } from './src/lib/arabic-utils.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
   AuthRequest,
@@ -30,6 +31,7 @@ import {
   getBookById,
   getBookFileById,
   getPublicBookBySlug,
+  getPublicBookSearchDescriptions,
   listNewsletterSubscribers,
   manageAdminInvitation,
   mergeOrDeleteCategory,
@@ -245,6 +247,37 @@ ${urls
       res.type('application/json; charset=utf-8').send(snapshot.json);
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'تعذر تحميل بيانات الموقع.' });
+    }
+  });
+
+  app.get('/api/public/books', async (req: Request, res: Response) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!query) return res.status(400).json({ error: 'أدخل نص البحث.' });
+
+    try {
+      const [{ books }, descriptions] = await Promise.all([
+        getCachedPublicBootstrapData(),
+        getPublicBookSearchDescriptions(),
+      ]);
+      const byId = new Map(descriptions.map(({ id, description }) => [id, description]));
+      const bookIds = books
+        .filter((book) => byId.has(book.id) && matchesArabicSearch(query, [
+          book.title,
+          book.subtitle,
+          book.shortDescription,
+          byId.get(book.id),
+          book.keywords,
+          book.publisher,
+          book.publicationYear,
+          ...book.categories.map((category) => category.name),
+          ...book.seriesLinks.map((series) => series.seriesTitle),
+        ]))
+        .map((book) => book.id);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ bookIds });
+    } catch (error) {
+      console.error('Failed to search public books:', error);
+      res.status(500).json({ error: 'تعذر البحث في الكتب.' });
     }
   });
 

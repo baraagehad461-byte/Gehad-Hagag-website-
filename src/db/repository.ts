@@ -295,6 +295,13 @@ export async function getPublicBootstrapData() {
   }
 }
 
+export function getPublicBookSearchDescriptions() {
+  return db
+    .select({ id: books.id, description: books.fullDescription })
+    .from(books)
+    .where(and(eq(books.status, 'published'), isNull(books.deletedAt)));
+}
+
 /**
  * Public book detail lookup: only published, non-deleted books are visible.
  * Returns the full record (including `fullDescription`, which the bootstrap
