@@ -1,3 +1,4 @@
+import { assetUrl } from '../lib/backend.ts';
 import React, { useEffect } from 'react';
 import { BookItem } from '../types/cms.ts';
 
@@ -95,9 +96,7 @@ export const SeoHead: React.FC<SeoHeadProps> = ({
         bookSchema.datePublished = String(book.publicationYear);
       }
       if (book.coverUrl) {
-        bookSchema.image = book.coverUrl.startsWith('http')
-          ? book.coverUrl
-          : `${origin}${book.coverUrl}`;
+        bookSchema.image = new URL(assetUrl(book.coverUrl), origin).href;
       }
       graph.push(bookSchema);
     }

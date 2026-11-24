@@ -391,7 +391,9 @@ export async function resolvePublicSlugRedirect(entityType: string, slug: string
   }
 }
 
-export async function getAdminCompleteData() {
+export async function getAdminCompleteData(role: string) {
+  const canManageUsers = role === 'super_admin';
+  const canManageNewsletter = canManageUsers || role === 'admin';
   try {
     await ensureInitialSystemDefaults();
 
@@ -419,10 +421,10 @@ export async function getAdminCompleteData() {
       db.select().from(seriesBooks).orderBy(asc(seriesBooks.volumeNumber)),
       db.select().from(bookFiles).orderBy(desc(bookFiles.createdAt)),
       db.select().from(articles).orderBy(desc(articles.updatedAt), desc(articles.id)),
-      db.select().from(users).orderBy(asc(users.id)),
-      db.select().from(adminInvitations).orderBy(desc(adminInvitations.createdAt)),
-      db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(50),
-      db.select().from(newsletterSubscribers).orderBy(desc(newsletterSubscribers.createdAt)),
+      canManageUsers ? db.select().from(users).orderBy(asc(users.id)) : Promise.resolve([]),
+      canManageUsers ? db.select().from(adminInvitations).orderBy(desc(adminInvitations.createdAt)) : Promise.resolve([]),
+      canManageUsers ? db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(50) : Promise.resolve([]),
+      canManageNewsletter ? db.select().from(newsletterSubscribers).orderBy(desc(newsletterSubscribers.createdAt)) : Promise.resolve([]),
     ]);
 
     const fileMap = new Map(allFiles.map((f) => [f.id, f]));

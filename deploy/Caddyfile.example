@@ -1,0 +1,5 @@
+# Put the actual backend domain in place of the example on the Services host.
+# Keep access logs for this virtual host off unless the preview query is redacted.
+api.example.org {
+    reverse_proxy 127.0.0.1:18140
+}

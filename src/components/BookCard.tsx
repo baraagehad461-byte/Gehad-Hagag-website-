@@ -1,3 +1,4 @@
+import { assetUrl } from '../lib/backend.ts';
 import React, { useState } from 'react';
 import { BookOpen, Download } from 'lucide-react';
 import { BookItem } from '../types/cms.ts';
@@ -40,7 +41,7 @@ export const BookCard: React.FC<BookCardProps> = ({
       >
         {book.coverUrl && !imgError ? (
           <img
-            src={book.coverUrl}
+            src={assetUrl(book.coverUrl)}
             alt={`غلاف كتاب ${book.title} — الكاتب جهاد حجاج`}
             loading="lazy"
             referrerPolicy="no-referrer"

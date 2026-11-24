@@ -1,3 +1,4 @@
+import { assetUrl, backendFetch } from '../lib/backend.ts';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
@@ -126,7 +127,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
     setNewsletterLoading(true);
     setNewsletterFeedback(null);
     try {
-      const res = await fetch('/api/public/newsletter/subscribe', {
+      const res = await backendFetch('/api/public/newsletter/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -243,7 +244,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
     const timer = window.setTimeout(async () => {
       try {
         const params = new URLSearchParams({ q: activeSearch });
-        const response = await fetch(`/api/public/books?${params}`, { signal: controller.signal });
+        const response = await backendFetch(`/api/public/books?${params}`, { signal: controller.signal });
         if (!response.ok) throw new Error('Book search failed');
         const { bookIds } = (await response.json()) as { bookIds: number[] };
         if (!controller.signal.aborted) {
@@ -606,7 +607,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                               {portraitSource ? (
                                 <div className="relative flex-1 min-h-[300px] overflow-hidden rounded-sm border border-[#B2945D]/30">
                                   <img
-                                    src={portraitSource}
+                                    src={assetUrl(portraitSource)}
                                     alt="الكاتب جهاد حجاج"
                                     referrerPolicy="no-referrer"
                                     className="w-full h-full object-cover"
@@ -1258,7 +1259,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                     <div className="aspect-[3/4] max-w-sm mx-auto bg-[#193D33] border border-[#DDD5C4] dark:border-[#323732] rounded-sm overflow-hidden">
                       {book.coverUrl ? (
                         <img
-                          src={book.coverUrl}
+                          src={assetUrl(book.coverUrl)}
                           alt={`غلاف كتاب ${book.title} — الكاتب جهاد حجاج`}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
@@ -1659,7 +1660,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   <div className="aspect-[3/4] bg-[#193D33] border border-[#B2945D]/40 rounded-sm overflow-hidden flex items-center justify-center p-6 text-center text-[#F5F0E6]">
                     {portraitSource ? (
                       <img
-                        src={portraitSource}
+                        src={assetUrl(portraitSource)}
                         alt="الكاتب جهاد حجاج"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
@@ -1820,7 +1821,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                         <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-[#DDD5C4]/60 dark:border-[#323732] text-xs">
                           {art.scannedImageUrl && (
                             <a
-                              href={art.scannedImageUrl}
+                              href={assetUrl(art.scannedImageUrl)}
                               target="_blank"
                               rel="noreferrer"
                               className="inline-flex items-center gap-1 text-[#193D33] dark:text-[#C8AA72] hover:underline"

@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import compression from 'compression';
 import { createServer as createViteServer } from 'vite';
@@ -5,14 +6,14 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import * as dotenv from 'dotenv';
 import { matchesArabicSearch } from './src/lib/arabic-utils.ts';
-import { adminAuth } from './src/lib/firebase-admin.ts';
+import { sql } from 'drizzle-orm';
+import { db } from './src/db/index.ts';
+import { createPdfPreviewTicket, isValidPdfPreviewTicket } from './src/lib/pdf-tickets.ts';
 import {
   AuthRequest,
   requireAuth,
   requireRoles,
-  syncAuthenticatedUser,
 } from './src/middleware/auth.ts';
 import {
   getCachedPublicBootstrapData,
@@ -50,9 +51,7 @@ import {
   updateSiteSettingsRecord,
 } from './src/db/repository.ts';
 
-dotenv.config();
-
-const UPLOAD_ROOT = path.resolve(process.cwd(), 'uploads');
+const UPLOAD_ROOT = path.resolve(process.env.UPLOAD_ROOT || 'uploads');
 const COVERS_DIR = path.join(UPLOAD_ROOT, 'covers');
 const PDFS_DIR = path.join(UPLOAD_ROOT, 'pdfs');
 const ARCHIVE_DIR = path.join(UPLOAD_ROOT, 'archive');
@@ -80,6 +79,23 @@ const storage = multer.diskStorage({
     cb(null, `${Date.now()}-${crypto.randomUUID()}${safeExt}`);
   },
 });
+
+async function matchesUploadSignature(file: Express.Multer.File): Promise<boolean> {
+  const handle = await fs.promises.open(file.path, 'r');
+  try {
+    const header = Buffer.alloc(12);
+    const { bytesRead } = await handle.read(header);
+    switch (file.mimetype) {
+      case 'application/pdf': return bytesRead >= 5 && header.subarray(0, 5).toString('ascii') === '%PDF-';
+      case 'image/jpeg': return bytesRead >= 3 && header.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+      case 'image/png': return bytesRead >= 8 && header.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+      case 'image/webp': return bytesRead >= 12 && header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WEBP';
+      default: return false;
+    }
+  } finally {
+    await handle.close();
+  }
+}
 
 const upload = multer({
   storage,
@@ -134,6 +150,56 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
+  const production = process.env.NODE_ENV === 'production';
+  const allowedOrigins = new Set(
+    (process.env.ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean)
+  );
+  if (production) {
+    for (const name of ['APP_URL', 'FIREBASE_PROJECT_ID', 'INITIAL_SUPER_ADMIN_EMAIL']) {
+      if (!process.env[name]?.trim()) throw new Error(`${name} is required in production.`);
+    }
+    if (allowedOrigins.size === 0) throw new Error('ALLOWED_ORIGINS is required in production.');
+    if (process.env.FIREBASE_AUTH_EMULATOR_HOST) throw new Error('Firebase emulation is disabled in production.');
+    for (const origin of [process.env.APP_URL!, ...allowedOrigins]) {
+      const url = new URL(origin);
+      if (url.protocol !== 'https:' || url.origin !== origin) {
+        throw new Error('APP_URL and ALLOWED_ORIGINS must contain HTTPS origins without trailing slashes.');
+      }
+    }
+  }
+
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+  app.use('/api', (req, res, next) => {
+    res.vary('Origin');
+    const origin = req.get('Origin');
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Range');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Disposition, ETag');
+    }
+    if (req.method === 'OPTIONS') return res.sendStatus(origin && allowedOrigins.has(origin) ? 204 : 403);
+    if (req.path.startsWith('/admin/') || req.path.startsWith('/auth/')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    next();
+  });
+
+  app.get('/healthz', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      await db.execute(sql`SELECT 1`);
+      res.json({ status: 'ok' });
+    } catch {
+      res.status(503).json({ status: 'unavailable' });
+    }
+  });
+
   app.use(compression({ threshold: 1024, filter: shouldCompressResponse }));
   app.use(express.json({ limit: '10mb' }));
 
@@ -160,13 +226,22 @@ async function startServer() {
       fallthrough: false,
     })
   );
-  app.use(
-    '/uploads/archive',
-    express.static(ARCHIVE_DIR, {
-      maxAge: '1d',
-      fallthrough: false,
-    })
-  );
+  app.get('/uploads/archive/:filename', async (req, res, next) => {
+    try {
+      const url = `/uploads/archive/${req.params.filename}`;
+      const { settings, articles } = await getCachedPublicBootstrapData();
+      if (!settings?.archivePublicEnabled || !articles.some(
+        (article) => article.scannedImageUrl === url || article.pdfUrl === url
+      )) return res.sendStatus(404);
+      res.sendFile(req.params.filename, {
+        root: ARCHIVE_DIR,
+        dotfiles: 'deny',
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // Dynamic robots.txt
   app.get('/robots.txt', (req: Request, res: Response) => {
@@ -385,114 +460,74 @@ ${urls
     }
   });
 
-  // Helper to check optional admin token on PDF endpoints (so admins can preview drafts)
-  async function isCallerAdmin(req: Request): Promise<boolean> {
-    try {
-      const authHeader = req.headers.authorization || (req.query.token ? `Bearer ${req.query.token}` : '');
-      if (!authHeader || !String(authHeader).startsWith('Bearer ')) return false;
-      const token = String(authHeader).split('Bearer ')[1];
-      const decoded = await adminAuth.verifyIdToken(token);
-      const dbUser = await syncAuthenticatedUser(decoded);
-      return dbUser.isActive && ['super_admin', 'admin', 'editor'].includes(dbUser.role);
-    } catch {
-      return false;
+  app.post(
+    '/api/admin/books/:id/pdf-ticket',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: Request, res: Response, next) => {
+      try {
+        const bookId = Number(req.params.id);
+        if (!Number.isSafeInteger(bookId) || bookId < 1 || bookId > 2147483647) {
+          return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
+        }
+        const book = await getBookById(bookId);
+        if (!book?.pdfFileId || book.deletedAt) {
+          return res.status(404).json({ error: 'لا يوجد ملف PDF متاح لهذا الكتاب.' });
+        }
+        res.json({ ticket: createPdfPreviewTicket(bookId) });
+      } catch (error) {
+        next(error);
+      }
     }
+  );
+
+  function sendBookPdf(disposition: 'inline' | 'attachment') {
+    return async (req: Request, res: Response, next: express.NextFunction) => {
+      try {
+        res.setHeader('Cache-Control', 'private, no-store, no-transform');
+        const bookId = Number(req.params.id);
+        if (!Number.isSafeInteger(bookId) || bookId < 1 || bookId > 2147483647) {
+          return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
+        }
+        const book = await getBookById(bookId);
+        if (!book || book.deletedAt) {
+          return res.status(404).json({ error: 'الكتاب غير موجود.' });
+        }
+
+        const reading = disposition === 'inline';
+        const hasPreviewTicket = reading && isValidPdfPreviewTicket(bookId, req.query.preview);
+        if (!hasPreviewTicket && (book.status !== 'published' || !(reading ? book.allowReading : book.allowDownload))) {
+          return res.status(403).json({ error: 'ملف الكتاب غير متاح لهذا الإجراء.' });
+        }
+        const file = book.pdfFileId && await getBookFileById(book.pdfFileId);
+        if (!file || file.fileType !== 'pdf') {
+          return res.status(404).json({ error: 'لا يوجد ملف PDF متاح لهذا الكتاب.' });
+        }
+
+        const safeTitle = book.title.replace(/[^\p{L}\p{N}\s_-]/gu, '').trim() || 'كتاب-جهاد-حجاج';
+        res.sendFile(path.join(PDFS_DIR, path.basename(file.storageKey)), {
+          acceptRanges: true,
+          cacheControl: false,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `${disposition}; filename="book-${book.id}.pdf"; filename*=UTF-8''${encodeURIComponent(safeTitle)}.pdf`,
+          },
+        }, (error) => {
+          if (!error) return;
+          if (!res.headersSent && (error as Error & { status?: number }).status === 404) {
+            res.removeHeader('Content-Disposition');
+            return void res.status(404).json({ error: 'ملف الـ PDF غير متوفر في وحدة التخزين.' });
+          }
+          next(error);
+        });
+      } catch (error) {
+        next(error);
+      }
+    };
   }
 
-  // Protected PDF Reader Stream Route
-  app.get('/api/books/:id/read-pdf', async (req: Request, res: Response) => {
-    try {
-      const bookId = Number(req.params.id);
-      if (!bookId) return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
-
-      const book = await getBookById(bookId);
-      if (!book || book.deletedAt) {
-        return res.status(404).json({ error: 'الكتاب غير موجود.' });
-      }
-
-      const adminPreview = await isCallerAdmin(req);
-      if (!adminPreview) {
-        if (book.status !== 'published') {
-          return res.status(403).json({ error: 'هذا الكتاب غير منشور للجمهور حالياً.' });
-        }
-        if (!book.allowReading) {
-          return res.status(403).json({ error: 'القراءة الإلكترونية المباشرة غير مفعّلة لهذا الكتاب.' });
-        }
-      }
-
-      if (!book.pdfFileId) {
-        return res.status(404).json({ error: 'لم يتم رفع ملف PDF لهذا الكتاب بعد.' });
-      }
-
-      const fileRecord = await getBookFileById(book.pdfFileId);
-      if (!fileRecord) {
-        return res.status(404).json({ error: 'سجل ملف الـ PDF غير موجود.' });
-      }
-
-      const filePath = path.join(PDFS_DIR, path.basename(fileRecord.storageKey));
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: 'ملف الـ PDF غير متوفر في وحدة التخزين.' });
-      }
-
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'inline');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.sendFile(filePath);
-    } catch (error: any) {
-      console.error('Error streaming PDF for reading:', error);
-      res.status(500).json({ error: 'تعذر فتح ملف الـ PDF للقراءة.' });
-    }
-  });
-
-  // Protected PDF Download Route
-  app.get('/api/books/:id/download-pdf', async (req: Request, res: Response) => {
-    try {
-      const bookId = Number(req.params.id);
-      if (!bookId) return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
-
-      const book = await getBookById(bookId);
-      if (!book || book.deletedAt) {
-        return res.status(404).json({ error: 'الكتاب غير موجود.' });
-      }
-
-      const adminPreview = await isCallerAdmin(req);
-      if (!adminPreview) {
-        if (book.status !== 'published') {
-          return res.status(403).json({ error: 'هذا الكتاب غير منشور للجمهور.' });
-        }
-        if (!book.allowDownload) {
-          return res.status(403).json({ error: 'تحميل النسخة الرقمية غير متاح لهذا الكتاب.' });
-        }
-      }
-
-      if (!book.pdfFileId) {
-        return res.status(404).json({ error: 'لا يوجد ملف PDF مرفق لهذا الكتاب.' });
-      }
-
-      const fileRecord = await getBookFileById(book.pdfFileId);
-      if (!fileRecord) {
-        return res.status(404).json({ error: 'ملف الكتاب غير موجود.' });
-      }
-
-      const filePath = path.join(PDFS_DIR, path.basename(fileRecord.storageKey));
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: 'ملف الـ PDF غير موجود على الخادم.' });
-      }
-
-      const safeTitle = book.title.replace(/[^\p{L}\p{N}\s_-]/gu, '').trim() || 'كتاب-جهاد-حجاج';
-      const encodedName = encodeURIComponent(`${safeTitle} - الكاتب جهاد حجاج.pdf`);
-
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="book-${book.id}.pdf"; filename*=UTF-8''${encodedName}`
-      );
-      res.sendFile(filePath);
-    } catch (error: any) {
-      console.error('Error downloading PDF:', error);
-      res.status(500).json({ error: 'تعذر تحميل ملف الـ PDF.' });
-    }
-  });
+  app.get('/api/books/:id/read-pdf', sendBookPdf('inline'));
+  app.get('/api/books/:id/download-pdf', sendBookPdf('attachment'));
 
   // Authenticated User Profile & Role Verification
   app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -504,10 +539,10 @@ ${urls
     '/api/admin/overview',
     requireAuth,
     requireRoles(['super_admin', 'admin', 'editor']),
-    async (_req: AuthRequest, res: Response) => {
+    async (req: AuthRequest, res: Response) => {
       try {
         const [cmsData, analytics30d] = await Promise.all([
-          getAdminCompleteData(),
+          getAdminCompleteData(req.dbUser!.role),
           getAnalyticsReport({ period: '30d' }),
         ]);
         res.json({ ...cmsData, analytics30d });
@@ -535,6 +570,14 @@ ${urls
 
         try {
           const uploadType = (req.body.uploadType || 'cover') as 'pdf' | 'cover' | 'archive';
+          const knownType = ['pdf', 'cover', 'archive'].includes(uploadType);
+          const expectedPdf = uploadType === 'pdf';
+          const declaredPdf = req.file.mimetype === 'application/pdf';
+          if (!knownType || expectedPdf !== declaredPdf || !await matchesUploadSignature(req.file)) {
+            await fs.promises.rm(req.file.path, { force: true });
+            return res.status(400).json({ error: 'محتوى الملف أو نوعه غير متوافق مع نوع الرفع.' });
+          }
+
           const bookId = req.body.bookId ? Number(req.body.bookId) : null;
 
           const fileRecord = await recordUploadedFile({
@@ -559,7 +602,9 @@ ${urls
             publicUrl,
           });
         } catch (error: any) {
-          res.status(500).json({ error: error.message || 'تعذر حفظ بيانات الملف.' });
+          await fs.promises.rm(req.file.path, { force: true }).catch(() => undefined);
+          console.error('Failed to record uploaded file:', error);
+          res.status(500).json({ error: 'تعذر حفظ بيانات الملف.' });
         }
       });
     }
@@ -991,6 +1036,15 @@ ${urls
     }
   );
 
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'المسار غير موجود.' }));
+  app.use((error: { status?: number }, _req: Request, res: Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(error);
+    const status = error.status && error.status >= 400 && error.status < 500 ? error.status : 500;
+    if (status === 500) console.error('Request failed:', error);
+    res.removeHeader('Content-Disposition');
+    res.status(status).json({ error: status === 416 ? 'نطاق الملف غير متاح.' : 'تعذر تنفيذ الطلب.' });
+  });
+
   // Vite middleware for development or static serving in production
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -998,7 +1052,7 @@ ${urls
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (process.env.SERVE_FRONTEND === 'true') {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
@@ -1006,7 +1060,7 @@ ${urls
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }

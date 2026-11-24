@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { backendFetch, backendUrl } from './lib/backend.ts';
 import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { onIdTokenChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleAuthProvider } from './lib/firebase.ts';
 import {
   AdminUserItem,
@@ -17,7 +18,6 @@ import {
 } from './types/cms.ts';
 import { PublicRoute, PublicViews } from './components/PublicViews.tsx';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
-import { PdfReaderModal } from './components/PdfReaderModal.tsx';
 import { SeoHead } from './components/SeoHead.tsx';
 import { Loader2 } from 'lucide-react';
 
@@ -100,9 +100,6 @@ export default function App() {
   const [books, setBooks] = useState<BookItem[]>([]);
   const [articles, setArticles] = useState<ArticleItem[]>([]);
 
-  // Active PDF Reader Book
-  const [readingBook, setReadingBook] = useState<BookItem | null>(null);
-
   // Book detail payload: the bootstrap only carries listing fields, so the full
   // description is fetched on demand for the active book page.
   const [detailBook, setDetailBook] = useState<BookItem | null>(null);
@@ -111,6 +108,8 @@ export default function App() {
 
   // Auth State (Token kept strictly in memory per security guidelines)
   const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AdminUserItem | null>(null);
 
@@ -120,7 +119,7 @@ export default function App() {
   const fetchPublicBootstrap = useCallback(async () => {
     try {
       setBootstrapError(null);
-      const res = await fetch('/api/public/bootstrap');
+      const res = await backendFetch('/api/public/bootstrap');
       if (!res.ok) {
         throw new Error('تعذر الاتصال بالخادم لتحميل بيانات المكتبة.');
       }
@@ -162,9 +161,12 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Firebase Auth listener
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+    let sessionRequest: AbortController | undefined;
+    const unsubscribe = onIdTokenChanged(auth, async (firebaseUser) => {
+      sessionRequest?.abort();
+      const request = new AbortController();
+      sessionRequest = request;
       if (!firebaseUser) {
         setAuthToken(null);
         setCurrentUser(null);
@@ -173,24 +175,30 @@ export default function App() {
       }
       try {
         const token = await firebaseUser.getIdToken();
-        setAuthToken(token);
-        const res = await fetch('/api/auth/me', {
+        if (request.signal.aborted) return;
+        const res = await backendFetch('/api/auth/me', {
           headers: { Authorization: `Bearer ${token}` },
+          signal: request.signal,
         });
-        if (res.ok) {
-          const data = await res.json();
-          setCurrentUser(data.user);
-        } else {
-          setCurrentUser(null);
-        }
-      } catch (err) {
-        console.error('Error syncing user session:', err);
+        const data = await res.json();
+        if (request.signal.aborted) return;
+        if (!res.ok) throw new Error(data.error || 'تعذر التحقق من جلسة الإدارة.');
+        setAuthToken(token);
+        setCurrentUser(data.user);
+        setAuthError(null);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        setAuthToken(null);
         setCurrentUser(null);
+        setAuthError(error instanceof Error ? error.message : 'تعذر الاتصال بخادم الإدارة.');
       } finally {
-        setAuthLoading(false);
+        if (!request.signal.aborted) setAuthLoading(false);
       }
     });
-    return () => unsubscribe();
+    return () => {
+      sessionRequest?.abort();
+      unsubscribe();
+    };
   }, []);
 
   // Track real public analytics events & check slug redirects
@@ -200,7 +208,7 @@ export default function App() {
       extra: { path?: string; bookId?: number; categoryId?: number; seriesId?: number } = {}
     ) => {
       try {
-        await fetch('/api/public/analytics', {
+        await backendFetch('/api/public/analytics', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -263,12 +271,12 @@ export default function App() {
 
     (async () => {
       try {
-        const res = await fetch(`/api/public/books/${encodeURIComponent(slug)}`, { signal });
+        const res = await backendFetch(`/api/public/books/${encodeURIComponent(slug)}`, { signal });
         if (signal.aborted) return;
         if (res.status === 404) {
           // The slug may have been renamed; follow the server-side redirect.
           try {
-            const redirectRes = await fetch(
+            const redirectRes = await backendFetch(
               `/api/public/redirect?type=book&slug=${encodeURIComponent(slug)}`,
               { signal }
             );
@@ -309,11 +317,18 @@ export default function App() {
   };
 
   const handleLoginGoogle = async () => {
+    setAuthLoading(true);
+    setAuthError(null);
     try {
-      setAuthLoading(true);
       await signInWithPopup(auth, googleAuthProvider);
-    } catch (err) {
-      console.error('Google Sign-In failed:', err);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      const message = code === 'auth/popup-blocked'
+        ? 'المتصفح منع نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة وحاول مرة تانية.'
+        : code === 'auth/unauthorized-domain'
+          ? 'نطاق الموقع غير مفعّل لتسجيل الدخول. تواصل مع مدير الموقع.'
+          : 'تعذر تسجيل الدخول عبر Google. حاول مرة تانية.';
+      setAuthError(message);
       setAuthLoading(false);
     }
   };
@@ -322,32 +337,47 @@ export default function App() {
     await signOut(auth);
     setAuthToken(null);
     setCurrentUser(null);
+    setAuthError(null);
   };
 
   const handleOpenReader = (book: BookItem) => {
-    setReadingBook(book);
+    setPdfError(null);
+    const path = `/api/books/${book.id}/read-pdf`;
     if (!isAdminView) {
-      trackEvent('reader_open', {
-        path: `/book/${book.slug}/read`,
-        bookId: book.id,
-      });
+      window.open(backendUrl(path), '_blank', 'noopener,noreferrer');
+      void trackEvent('reader_open', { path: `/book/${book.slug}/read`, bookId: book.id });
+      return;
     }
+
+    const viewer = window.open('about:blank', '_blank');
+    if (!viewer) {
+      setPdfError('المتصفح منع نافذة المعاينة. اسمح بالنوافذ المنبثقة وحاول مرة تانية.');
+      return;
+    }
+    viewer.opener = null;
+    void (async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        if (!token) throw new Error('سجّل الدخول تاني عشان تفتح المعاينة.');
+        const response = await backendFetch(`/api/admin/books/${book.id}/pdf-ticket`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'تعذر فتح معاينة الكتاب.');
+        viewer.location.replace(backendUrl(`${path}?preview=${encodeURIComponent(data.ticket)}`));
+      } catch (error) {
+        viewer.close();
+        setPdfError(error instanceof Error ? error.message : 'تعذر فتح معاينة الكتاب.');
+      }
+    })();
   };
 
   const handleDownloadBook = (book: BookItem) => {
-    if (!isAdminView) {
-      trackEvent('book_download', {
-        path: `/book/${book.slug}/download`,
-        bookId: book.id,
-      });
-    }
-    const tokenQuery = authToken ? `?token=${encodeURIComponent(authToken)}` : '';
+    void trackEvent('book_download', { path: `/book/${book.slug}/download`, bookId: book.id });
     const link = document.createElement('a');
-    link.href = `/api/books/${book.id}/download-pdf${tokenQuery}`;
-    link.setAttribute('download', `${book.title}.pdf`);
-    document.body.appendChild(link);
+    link.href = backendUrl(`/api/books/${book.id}/download-pdf`);
     link.click();
-    document.body.removeChild(link);
   };
 
   // Compute dynamic SEO metadata based on active route
@@ -424,7 +454,7 @@ export default function App() {
     };
   })();
 
-  if (loadingBootstrap) {
+  if (!isAdminView && loadingBootstrap) {
     return (
       <div className="min-h-screen bg-[#F5F0E6] text-[#262724] flex flex-col items-center justify-center p-6 text-center">
         <Loader2 className="w-8 h-8 animate-spin text-[#193D33] mb-3" />
@@ -438,7 +468,7 @@ export default function App() {
     );
   }
 
-  if (bootstrapError || !settings || !authorProfile) {
+  if (!isAdminView && (bootstrapError || !settings || !authorProfile)) {
     return (
       <div className="min-h-screen bg-[#F5F0E6] text-[#262724] flex flex-col items-center justify-center p-6 text-center">
         <h1 className="font-editorial text-2xl font-bold mb-2">
@@ -466,6 +496,8 @@ export default function App() {
         <AdminDashboard
           currentUser={currentUser}
           authLoading={authLoading}
+          authError={authError}
+          pdfError={pdfError}
           authToken={authToken}
           onLoginGoogle={handleLoginGoogle}
           onLogout={handleLogout}
@@ -473,7 +505,7 @@ export default function App() {
           onPreviewBookPdf={(book) => handleOpenReader(book)}
           onRefreshPublicData={fetchPublicBootstrap}
         />
-      ) : (
+      ) : settings && authorProfile ? (
         <PublicViews
           route={publicRoute}
           onNavigate={handleNavigatePublic}
@@ -495,16 +527,7 @@ export default function App() {
             currentUser && ['super_admin', 'admin', 'editor'].includes(currentUser.role)
           )}
         />
-      )}
-
-      {readingBook && (
-        <PdfReaderModal
-          book={readingBook}
-          authToken={authToken}
-          onClose={() => setReadingBook(null)}
-          onDownload={handleDownloadBook}
-        />
-      )}
+      ) : null}
     </>
   );
 }
