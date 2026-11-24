@@ -25,7 +25,7 @@
 
 ```sh
 umask 077
-docker compose --env-file /path/to/compose.env -p gehad -f deploy/compose.yaml exec -T --user postgres backend pg_dump -h /var/run/gehad-postgres -Fc -U postgres gehad > gehad.pg.dump
+docker compose --env-file /path/to/compose.env -p gehad -f deploy/compose.yaml exec -T --user postgres backend pg_dump -h /var/run/postgresql -Fc -U postgres gehad > gehad.pg.dump
 docker compose --env-file /path/to/compose.env -p gehad -f deploy/compose.yaml exec -T backend tar -C /var/lib/gehad/uploads -czf - . > gehad.uploads.tar.gz
 ```
 

@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 : "${SQL_PASSWORD:?Set a password for the application SQL role}"
-export SQL_HOST=/var/run/gehad-postgres SQL_PORT=5432 SQL_USER=gehad_app
+export SQL_HOST=/var/run/postgresql SQL_PORT=5432 SQL_USER=gehad_app
 export SQL_DB_NAME="$POSTGRES_DB"
 
 postgres_pid=
@@ -30,12 +30,17 @@ docker-entrypoint.sh postgres \
 postgres_pid=$!
 for (( attempt=0; attempt<120; attempt++ )); do
   kill -0 "$postgres_pid"
-  if [[ $(< "/proc/$postgres_pid/comm") == postgres ]] && pg_isready -q -h "$SQL_HOST" -U postgres; then break; fi
+  if [[ $(< "/proc/$postgres_pid/comm") == postgres ]] && gosu postgres pg_isready -q -h "$SQL_HOST" -U postgres -d postgres; then break; fi
   sleep 1
 done
-pg_isready -q -h "$SQL_HOST" -U postgres
+gosu postgres pg_isready -q -h "$SQL_HOST" -U postgres -d postgres
 
-psql_admin=(gosu postgres psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$SQL_HOST" --username "$POSTGRES_USER" --dbname "$POSTGRES_DB")
+psql_owner=(gosu postgres psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$SQL_HOST" --username "$POSTGRES_USER")
+"${psql_owner[@]}" --dbname postgres --set=target_db="$POSTGRES_DB" -q <<'SQL'
+SELECT format('CREATE DATABASE %I', :'target_db')
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'target_db')\gexec
+SQL
+psql_admin=("${psql_owner[@]}" --dbname "$POSTGRES_DB")
 "${psql_admin[@]}" -q <<'SQL'
 \getenv app_password SQL_PASSWORD
 SELECT format('CREATE ROLE gehad_app LOGIN PASSWORD %L', :'app_password')

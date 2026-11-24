@@ -2,8 +2,8 @@ const apiOrigin = (process.env.VITE_API_ORIGIN || '').replace(/\/+$/, '');
 
 export const config = {
   framework: 'vite',
-  installCommand: 'bunx --bun bun@1.4.4 install --frozen-lockfile',
-  buildCommand: 'bunx --bun bun@1.4.4 run build',
+  installCommand: 'npx --yes --package=bun@1.4.4 -- bun install --frozen-lockfile',
+  buildCommand: 'npx --yes --package=bun@1.4.4 -- bun run build',
   outputDirectory: 'dist',
   rewrites: [
     ...(apiOrigin ? [
