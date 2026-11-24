@@ -3,6 +3,7 @@ import {
   asc,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNull,
@@ -191,6 +192,13 @@ export async function getPublicBootstrapData() {
   try {
     await ensureInitialSystemDefaults();
 
+    // `full_description` is intentionally NOT selected: the public bootstrap is
+    // fetched by every anonymous visitor, the listing/cards/SEO never need the
+    // long description, and it is loaded on demand from
+    // GET /api/public/books/:slug when a visitor opens a book detail page.
+    const { fullDescription: _omittedFullDescription, ...publicBookColumns } =
+      getTableColumns(books);
+
     const [settingsRows, profileRows, allCats, allSeries, publishedBooks, bookCatRows, seriesBookRows] =
       await Promise.all([
         db.select().from(siteSettings).limit(1),
@@ -206,7 +214,7 @@ export async function getPublicBootstrapData() {
           .where(eq(series.isVisible, true))
           .orderBy(asc(series.sortOrder), asc(series.id)),
         db
-          .select()
+          .select(publicBookColumns)
           .from(books)
           .where(and(eq(books.status, 'published'), isNull(books.deletedAt)))
           .orderBy(desc(books.publicationYear), desc(books.createdAt)),
@@ -284,6 +292,80 @@ export async function getPublicBootstrapData() {
   } catch (error) {
     console.error('Failed to load public bootstrap data:', error);
     throw new Error('تعذر تحميل بيانات الموقع حالياً.', { cause: error });
+  }
+}
+
+/**
+ * Public book detail lookup: only published, non-deleted books are visible.
+ * Returns the full record (including `fullDescription`, which the bootstrap
+ * payload deliberately omits) enriched with its visible categories and series.
+ */
+export async function getPublicBookBySlug(slug: string) {
+  try {
+    const normalizedSlug = String(slug || '').trim();
+    if (!normalizedSlug) return null;
+
+    const [book] = await db
+      .select()
+      .from(books)
+      .where(
+        and(
+          eq(books.slug, normalizedSlug),
+          eq(books.status, 'published'),
+          isNull(books.deletedAt)
+        )
+      )
+      .limit(1);
+    if (!book) return null;
+
+    const [categoryLinks, seriesLinks] = await Promise.all([
+      db.select().from(bookCategories).where(eq(bookCategories.bookId, book.id)),
+      db
+        .select()
+        .from(seriesBooks)
+        .where(eq(seriesBooks.bookId, book.id))
+        .orderBy(asc(seriesBooks.volumeNumber)),
+    ]);
+
+    const categoryIds = categoryLinks.map((link) => link.categoryId);
+    const seriesIds = seriesLinks.map((link) => link.seriesId);
+
+    const [visibleCategories, visibleSeries] = await Promise.all([
+      categoryIds.length
+        ? db
+            .select()
+            .from(categories)
+            .where(
+              and(
+                inArray(categories.id, categoryIds),
+                eq(categories.isVisible, true),
+                eq(categories.isArchived, false)
+              )
+            )
+            .orderBy(asc(categories.sortOrder), asc(categories.id))
+        : Promise.resolve([]),
+      seriesIds.length
+        ? db.select().from(series).where(and(inArray(series.id, seriesIds), eq(series.isVisible, true)))
+        : Promise.resolve([]),
+    ]);
+
+    const seriesMap = new Map(visibleSeries.map((s) => [s.id, s]));
+
+    return {
+      ...book,
+      categories: visibleCategories,
+      seriesLinks: seriesLinks
+        .filter((link) => seriesMap.has(link.seriesId))
+        .map((link) => ({
+          seriesId: link.seriesId,
+          seriesTitle: seriesMap.get(link.seriesId)!.title,
+          seriesSlug: seriesMap.get(link.seriesId)!.slug,
+          volumeNumber: link.volumeNumber,
+        })),
+    };
+  } catch (error) {
+    console.error('Failed to load public book detail:', error);
+    throw new Error('تعذر تحميل تفاصيل الكتاب حالياً.', { cause: error });
   }
 }
 

@@ -103,6 +103,12 @@ export default function App() {
   // Active PDF Reader Book
   const [readingBook, setReadingBook] = useState<BookItem | null>(null);
 
+  // Book detail payload: the bootstrap only carries listing fields, so the full
+  // description is fetched on demand for the active book page.
+  const [detailBook, setDetailBook] = useState<BookItem | null>(null);
+  const [detailLoading, setDetailLoading] = useState<boolean>(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
   // Auth State (Token kept strictly in memory per security guidelines)
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -248,6 +254,60 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Fetch the full book detail (including fullDescription) when a book page is
+  // opened; bootstrap books no longer carry the long description.
+  useEffect(() => {
+    if (isAdminView || publicRoute.page !== 'book_detail') {
+      setDetailBook(null);
+      setDetailError(null);
+      setDetailLoading(false);
+      return;
+    }
+
+    const slug = publicRoute.slug;
+    let cancelled = false;
+    setDetailBook((prev) => (prev && prev.slug === slug ? prev : null));
+    setDetailError(null);
+    setDetailLoading(true);
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/public/books/${encodeURIComponent(slug)}`);
+        if (cancelled) return;
+        if (res.status === 404) {
+          // The slug may have been renamed; follow the server-side redirect.
+          try {
+            const redirectRes = await fetch(
+              `/api/public/redirect?type=book&slug=${encodeURIComponent(slug)}`
+            );
+            const redirectData = await redirectRes.json();
+            if (!cancelled && redirectData?.newSlug && redirectData.newSlug !== slug) {
+              handleNavigatePublic({ page: 'book_detail', slug: redirectData.newSlug });
+              return;
+            }
+          } catch {
+            // Ignore redirect lookup failures and show the not-found state.
+          }
+          if (!cancelled) setDetailError('not_found');
+          return;
+        }
+        if (!res.ok) {
+          throw new Error('تعذر تحميل تفاصيل الكتاب الكاملة.');
+        }
+        const data = await res.json();
+        if (!cancelled) setDetailBook(data?.book ?? null);
+      } catch (err: any) {
+        if (!cancelled) setDetailError(err?.message || 'تعذر تحميل تفاصيل الكتاب الكاملة.');
+      } finally {
+        if (!cancelled) setDetailLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminView, publicRoute]);
+
   const handleOpenAdmin = () => {
     setIsAdminView(true);
     if (window.location.pathname !== '/admin') {
@@ -308,7 +368,9 @@ export default function App() {
       };
     }
     if (publicRoute.page === 'book_detail') {
-      const b = books.find((item) => item.slug === publicRoute.slug) || null;
+      const listedBook = books.find((item) => item.slug === publicRoute.slug) || null;
+      const b =
+        detailBook && detailBook.slug === publicRoute.slug ? detailBook : listedBook;
       return {
         title: b ? b.seoTitle || b.title : 'تفاصيل الكتاب',
         description: b ? b.seoDescription || b.shortDescription || undefined : undefined,
@@ -432,6 +494,9 @@ export default function App() {
           series={series}
           books={books}
           articles={articles}
+          detailBook={detailBook}
+          detailLoading={detailLoading}
+          detailError={detailError}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           isAdminLoggedIn={Boolean(

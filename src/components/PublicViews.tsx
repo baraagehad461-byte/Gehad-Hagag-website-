@@ -59,6 +59,9 @@ interface PublicLayoutProps {
   series: SeriesItem[];
   books: BookItem[];
   articles: ArticleItem[];
+  detailBook: BookItem | null;
+  detailLoading: boolean;
+  detailError: string | null;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   isAdminLoggedIn: boolean;
@@ -76,6 +79,9 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
   series,
   books,
   articles,
+  detailBook,
+  detailLoading,
+  detailError,
   darkMode,
   onToggleDarkMode,
   isAdminLoggedIn,
@@ -1119,8 +1125,43 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
 
         {/* ==================== 3. INDIVIDUAL BOOK PAGE (/book/:slug) ==================== */}
         {route.page === 'book_detail' && (() => {
-          const book = books.find((b) => b.slug === route.slug);
+          const listedBook = books.find((b) => b.slug === route.slug);
+          const book =
+            detailBook && detailBook.slug === route.slug ? detailBook : listedBook;
+
+          // The detail API is authoritative: a 404 means the book is no longer
+          // published or was deleted after the (cached) listing was produced.
+          if (detailError === 'not_found') {
+            return (
+              <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+                <h1 className="font-editorial text-3xl font-bold mb-3">
+                  الكتاب المطلوب غير متوفر
+                </h1>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6">
+                  قد يكون الرابط قد تغيّر أو أن الكتاب لم يعد منشوراً حالياً.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ page: 'books' })}
+                  className="px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
+                >
+                  العودة إلى المكتبة الرقمية
+                </button>
+              </div>
+            );
+          }
+
           if (!book) {
+            if (detailLoading) {
+              return (
+                <div className="max-w-3xl mx-auto px-4 py-24 flex flex-col items-center justify-center text-center">
+                  <Loader2 className="w-7 h-7 animate-spin text-[#193D33] dark:text-[#C8AA72] mb-3" />
+                  <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0]">
+                    جاري تحميل تفاصيل الكتاب...
+                  </p>
+                </div>
+              );
+            }
             return (
               <div className="max-w-3xl mx-auto px-4 py-20 text-center">
                 <h1 className="font-editorial text-3xl font-bold mb-3">
@@ -1344,9 +1385,29 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                         </p>
                       )}
 
-                      {book.fullDescription && (
+                      {book.fullDescription ? (
                         <div className="prose prose-stone max-w-2xl text-sm sm:text-base text-[#5C5D57] dark:text-[#A6A8A0] leading-loose whitespace-pre-line">
                           {book.fullDescription}
+                        </div>
+                      ) : detailLoading ? (
+                        <div className="flex items-center gap-2 text-xs text-[#5C5D57] dark:text-[#A6A8A0]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>جاري تحميل الوصف الكامل...</span>
+                        </div>
+                      ) : (
+                        <div className="rounded-sm border border-[#DDD5C4] dark:border-[#323732] px-4 py-3 text-xs text-[#5C5D57] dark:text-[#A6A8A0] flex flex-wrap items-center gap-3">
+                          <span>{detailError || 'لم يتم إدراج وصف تفصيلي لهذا الكتاب.'}</span>
+                          {detailError && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate({ page: 'book_detail', slug: route.slug })
+                              }
+                              className="font-semibold text-[#193D33] dark:text-[#C8AA72] hover:underline"
+                            >
+                              إعادة المحاولة
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

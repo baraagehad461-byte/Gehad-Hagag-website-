@@ -35,7 +35,8 @@ export interface BookItem {
   title: string;
   subtitle: string | null;
   shortDescription: string | null;
-  fullDescription: string | null;
+  /** Omitted from the public bootstrap payload; loaded via /api/public/books/:slug. */
+  fullDescription?: string | null;
   publicationYear: number | null;
   publisher: string | null;
   pageCount: number | null;

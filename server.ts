@@ -1,4 +1,5 @@
 import express, { Request, Response } from 'express';
+import compression from 'compression';
 import { createServer as createViteServer } from 'vite';
 import multer from 'multer';
 import path from 'path';
@@ -13,6 +14,12 @@ import {
   syncAuthenticatedUser,
 } from './src/middleware/auth.ts';
 import {
+  getCachedPublicBootstrapData,
+  getPublicBootstrapSnapshot,
+  invalidatePublicBootstrapCache,
+  weakEtag,
+} from './src/lib/public-cache.ts';
+import {
   bulkUpdateBooks,
   deleteArticleRecord,
   deleteNewsletterSubscriber,
@@ -22,7 +29,7 @@ import {
   getAnalyticsReport,
   getBookById,
   getBookFileById,
-  getPublicBootstrapData,
+  getPublicBookBySlug,
   listNewsletterSubscribers,
   manageAdminInvitation,
   mergeOrDeleteCategory,
@@ -92,11 +99,56 @@ const upload = multer({
   },
 });
 
+const COMPRESSIBLE_CONTENT_TYPES = [
+  'application/json',
+  'application/javascript',
+  'application/xml',
+  'application/rss+xml',
+  'application/atom+xml',
+  'application/manifest+json',
+  'image/svg+xml',
+  'text/',
+];
+
+/**
+ * Compression policy:
+ * - Compress text/JSON/XML/JS/CSS/SVG payloads (the public bootstrap is the
+ *   biggest win: it is served to every visitor).
+ * - Never touch PDFs — neither the inline reader stream nor the download
+ *   stream — and never touch already-compressed binary assets.
+ */
+function shouldCompressResponse(req: Request, res: Response): boolean {
+  if (/^\/api\/books\/[^/]+\/(read-pdf|download-pdf)\/?$/.test(req.path)) {
+    return false;
+  }
+  const contentType = String(res.getHeader('Content-Type') || '').toLowerCase();
+  if (!contentType) return false;
+  if (contentType.includes('application/pdf')) return false;
+  if (String(res.getHeader('Cache-Control') || '').includes('no-transform')) return false;
+  return COMPRESSIBLE_CONTENT_TYPES.some((type) => contentType.startsWith(type));
+}
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
+  app.use(compression({ threshold: 1024, filter: shouldCompressResponse }));
   app.use(express.json({ limit: '10mb' }));
+
+  // Central public-cache invalidation: every successful admin mutation (books,
+  // categories, series, settings, author profile, articles, CSV imports, bulk
+  // operations, soft-delete/restore, and their related rows) drops the cached
+  // public bootstrap immediately.
+  app.use('/api/admin', (req: Request, res: Response, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      res.on('finish', () => {
+        if (res.statusCode < 400) {
+          invalidatePublicBootstrapCache();
+        }
+      });
+    }
+    next();
+  });
 
   // Serve public cover images and portraits with safe caching headers
   app.use(
@@ -134,7 +186,7 @@ async function startServer() {
         /\/$/,
         ''
       );
-      const data = await getPublicBootstrapData();
+      const data = await getCachedPublicBootstrapData();
 
       const urls: Array<{ loc: string; priority: string }> = [
         { loc: `${baseUrl}/`, priority: '1.0' },
@@ -175,6 +227,8 @@ ${urls
   .join('\n')}
 </urlset>`;
 
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('ETag', weakEtag(xml));
       res.header('Content-Type', 'application/xml; charset=utf-8').send(xml);
     } catch (error) {
       console.error('Failed to generate sitemap:', error);
@@ -182,13 +236,33 @@ ${urls
     }
   });
 
-  // Public bootstrap endpoint
+  // Public bootstrap endpoint (cached 60 s, coalesced, invalidated on admin writes)
   app.get('/api/public/bootstrap', async (_req: Request, res: Response) => {
     try {
-      const data = await getPublicBootstrapData();
-      res.json(data);
+      const snapshot = await getPublicBootstrapSnapshot();
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('ETag', snapshot.etag);
+      res.type('application/json; charset=utf-8').send(snapshot.json);
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'تعذر تحميل بيانات الموقع.' });
+    }
+  });
+
+  // Public book detail: full description on demand (the bootstrap omits it).
+  app.get('/api/public/books/:slug', async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || '').trim();
+      if (!slug) {
+        return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
+      }
+      const book = await getPublicBookBySlug(slug);
+      if (!book) {
+        return res.status(404).json({ error: 'الكتاب غير موجود أو غير متاح للعرض.' });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ book });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'تعذر تحميل تفاصيل الكتاب.' });
     }
   });
 
