@@ -4,6 +4,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       network: host
+      entitlements: [network.host]
     network_mode: host
     init: true
     restart: unless-stopped
