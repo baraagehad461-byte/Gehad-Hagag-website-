@@ -9,8 +9,9 @@
 3. على Sohail Services استخدم `sudo docker -H unix:///run/docker-batch.sock`. فحص الإعداد قبل التشغيل مطلوب. شغّل المشروع باسم ثابت، وراجع healthcheck. أول تشغيل بيطبّق migration داخل معاملة. استيراد داتا قديمة لازم ينتهي في نسخة معزولة أولًا.
    
    ```sh
-   docker compose --env-file /path/to/compose.env -p gehad -f deploy/compose.yaml config --quiet
-   docker compose --env-file /path/to/compose.env -p gehad -f deploy/compose.yaml up --build -d --wait
+   sudo docker -H unix:///run/docker-batch.sock buildx build --network host --allow network.host --load -f deploy/Dockerfile -t gehad-backend:local .
+   sudo docker -H unix:///run/docker-batch.sock compose --env-file /path/to/compose.env -p gehad -f deploy/compose.yaml config --quiet
+   sudo docker -H unix:///run/docker-batch.sock compose --env-file /path/to/compose.env -p gehad -f deploy/compose.yaml up --no-build -d --wait
    curl --fail http://127.0.0.1:18140/healthz
    ```
 

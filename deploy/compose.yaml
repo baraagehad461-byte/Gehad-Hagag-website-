@@ -1,10 +1,6 @@
 services:
   backend:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-      network: host
-      entitlements: [network.host]
+    image: ${GEHAD_BACKEND_IMAGE:-gehad-backend:local}
     network_mode: host
     init: true
     restart: unless-stopped
