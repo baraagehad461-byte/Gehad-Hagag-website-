@@ -17,6 +17,30 @@ import {
 import { PublicViews } from './components/PublicViews.tsx';
 import { SeoHead } from './components/SeoHead.tsx';
 import { PublicRoute, parsePathnameToRoute, routeToPathname } from './lib/routes.ts';
+import {
+  ABOUT_DESCRIPTION,
+  ABOUT_TITLE,
+  ADMIN_TITLE,
+  ARCHIVE_DESCRIPTION,
+  ARCHIVE_TITLE,
+  BOOKS_DESCRIPTION,
+  BOOKS_TITLE,
+  CONTACT_DESCRIPTION,
+  CONTACT_TITLE,
+  FAQ_DESCRIPTION,
+  FAQ_TITLE,
+  HOME_DESCRIPTION,
+  HOME_TITLE,
+  NOT_FOUND_TITLE,
+  SERIES_LIST_DESCRIPTION,
+  SERIES_LIST_TITLE,
+  getBookDescription,
+  getBookTitle,
+  getCategoryDescription,
+  getCategoryTitle,
+  getSeriesDescription,
+  getSeriesTitle,
+} from './lib/seo.ts';
 import { Loader2 } from 'lucide-react';
 
 const AdminDashboard = React.lazy(() =>
@@ -396,18 +420,20 @@ export default function App() {
     link.click();
   };
 
-  // Compute dynamic SEO metadata based on active route
+  // Compute dynamic SEO metadata based on active route (aligned 1:1 with api/render.ts)
   const seoProps = (() => {
     if (isAdminView) {
       return {
-        title: 'لوحة التحكم والإدارة',
+        title: ADMIN_TITLE,
+        description: HOME_DESCRIPTION,
         canonicalPath: '/admin',
         noIndex: true,
       };
     }
     if (publicRoute.page === 'not_found') {
       return {
-        title: 'الصفحة غير موجودة',
+        title: NOT_FOUND_TITLE,
+        description: HOME_DESCRIPTION,
         canonicalPath: publicRoute.path || '/404',
         noIndex: true,
       };
@@ -417,8 +443,10 @@ export default function App() {
       const b =
         detailBook && detailBook.slug === publicRoute.slug ? detailBook : listedBook;
       return {
-        title: b ? `${b.seoTitle || `كتاب ${b.title}`} — جهاد حجاج` : 'تفاصيل الكتاب',
-        description: b ? b.seoDescription || b.shortDescription || undefined : undefined,
+        title: b ? getBookTitle(b.title, b.seoTitle) : NOT_FOUND_TITLE,
+        description: b
+          ? getBookDescription(b.title, b.seoDescription, b.shortDescription)
+          : HOME_DESCRIPTION,
         canonicalPath: `/book/${encodeURIComponent(publicRoute.slug)}`,
         noIndex: detailError === 'not_found',
         book: b,
@@ -435,56 +463,69 @@ export default function App() {
       if (publicRoute.categorySlug) {
         const cat = categories.find((c) => c.slug === publicRoute.categorySlug);
         return {
-          title: cat ? `${cat.name} — كتب جهاد حجاج` : 'الصفحة غير موجودة',
-          description: cat?.description || undefined,
+          title: cat ? getCategoryTitle(cat.name) : NOT_FOUND_TITLE,
+          description: cat
+            ? getCategoryDescription(cat.name, cat.description)
+            : HOME_DESCRIPTION,
           canonicalPath: `/category/${encodeURIComponent(publicRoute.categorySlug)}`,
           noIndex: categories.length > 0 && !cat,
         };
       }
       return {
-        title: 'المكتبة الرقمية وجميع مؤلفات جهاد حجاج',
+        title: BOOKS_TITLE,
+        description: BOOKS_DESCRIPTION,
         canonicalPath: '/books',
       };
     }
     if (publicRoute.page === 'series_list') {
       return {
-        title: 'سلاسل كتب جهاد حجاج',
+        title: SERIES_LIST_TITLE,
+        description: SERIES_LIST_DESCRIPTION,
         canonicalPath: '/series',
       };
     }
     if (publicRoute.page === 'series_detail') {
       const s = series.find((item) => item.slug === publicRoute.slug);
       return {
-        title: s ? `سلسلة ${s.title} — جهاد حجاج` : 'تفاصيل السلسلة',
-        description: s?.description || undefined,
+        title: s ? getSeriesTitle(s.title) : NOT_FOUND_TITLE,
+        description: s ? getSeriesDescription(s.title, s.description) : HOME_DESCRIPTION,
         canonicalPath: `/series/${encodeURIComponent(publicRoute.slug)}`,
         noIndex: !loadingBootstrap && !s,
       };
     }
     if (publicRoute.page === 'about') {
       return {
-        title: 'السيرة الذاتية للكاتب جهاد حجاج',
-        description: authorProfile?.shortBio,
+        title: ABOUT_TITLE,
+        description: ABOUT_DESCRIPTION,
         canonicalPath: '/about',
+      };
+    }
+    if (publicRoute.page === 'faq') {
+      return {
+        title: FAQ_TITLE,
+        description: FAQ_DESCRIPTION,
+        canonicalPath: '/faq',
       };
     }
     if (publicRoute.page === 'archive') {
       return {
-        title: 'الأرشيف الصحفي',
-        description: 'الأرشيف الصحفي والمقالات التاريخية للكاتب جهاد حجاج.',
+        title: ARCHIVE_TITLE,
+        description: ARCHIVE_DESCRIPTION,
         canonicalPath: '/archive',
         noIndex: settings?.archivePublicEnabled !== true,
       };
     }
     if (publicRoute.page === 'contact') {
       return {
-        title: 'تواصل مع الكاتب جهاد حجاج',
+        title: CONTACT_TITLE,
+        description: CONTACT_DESCRIPTION,
         canonicalPath: '/contact',
       };
     }
     return {
+      title: HOME_TITLE,
+      description: HOME_DESCRIPTION,
       canonicalPath: '/',
-      description: settings?.heroIntro,
     };
   })();
 

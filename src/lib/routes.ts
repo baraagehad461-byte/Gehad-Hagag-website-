@@ -5,6 +5,7 @@ export type PublicRoute =
   | { page: 'series_list' }
   | { page: 'series_detail'; slug: string }
   | { page: 'about' }
+  | { page: 'faq' }
   | { page: 'archive' }
   | { page: 'contact' }
   | { page: 'not_found'; path?: string };
@@ -48,6 +49,9 @@ export function parsePathnameToRoute(pathname: string): {
   if (clean === '/about') {
     return { isAdmin: false, publicRoute: { page: 'about' } };
   }
+  if (clean === '/faq') {
+    return { isAdmin: false, publicRoute: { page: 'faq' } };
+  }
   if (clean === '/archive') {
     return { isAdmin: false, publicRoute: { page: 'archive' } };
   }
@@ -73,6 +77,8 @@ export function routeToPathname(route: PublicRoute): string {
       return `/series/${encodeURIComponent(route.slug)}`;
     case 'about':
       return '/about';
+    case 'faq':
+      return '/faq';
     case 'archive':
       return '/archive';
     case 'contact':

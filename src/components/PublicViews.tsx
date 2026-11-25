@@ -18,6 +18,7 @@ import {
   MapPin,
   Phone,
   Check,
+  ChevronDown,
   ExternalLink,
   FileText,
   Loader2,
@@ -37,6 +38,8 @@ import { BrandLogo } from './BrandLogo.tsx';
 import { BookCard } from './BookCard.tsx';
 import { AppLink } from './AppLink.tsx';
 import type { PublicRoute } from '../lib/routes.ts';
+import { buildFaqItems } from '../lib/faq.ts';
+import { formatBookHeading } from '../lib/seo.ts';
 
 export type { PublicRoute };
 
@@ -204,6 +207,13 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
       return [];
     }
   }, [authorProfile.achievementsJson]);
+
+  const faqItems = useMemo(() => {
+    const visibleCategoryNames = categories
+      .filter((c) => c.isVisible !== false && !c.isArchived)
+      .map((c) => c.name);
+    return buildFaqItems(visibleCategoryNames);
+  }, [categories]);
 
   const featuredBooks = useMemo(() => {
     const explicitFeatured = books
@@ -1268,7 +1278,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                       </div>
 
                       <h1 className="font-editorial text-3xl sm:text-4xl lg:text-5xl font-bold text-[#262724] dark:text-[#F2EFE9] leading-tight">
-                        {book.title}
+                        {formatBookHeading(book.title)}
                       </h1>
 
                       {book.subtitle && (
@@ -1609,8 +1619,8 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                     السيرة الذاتية والمسيرة الأدبية والصحفية
                   </p>
                   <h1 className="font-editorial text-4xl sm:text-5xl font-bold mb-4">
-                    الكاتب{' '}
-                    <span className="whitespace-nowrap">جهاد{'\u00A0'}حجاج</span>
+                    سيرة الكاتب{' '}
+                    <span className="whitespace-nowrap">جهاد{'\u00A0'}محمد{'\u00A0'}حجاج</span>
                   </h1>
                   <p className="text-base sm:text-lg text-[#262724] dark:text-[#F2EFE9] leading-relaxed">
                     {authorProfile.shortBio}
@@ -1720,6 +1730,115 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   </ul>
                 </div>
               )}
+
+              {/* FAQ Link */}
+              <div className="pt-8 border-t border-[#DDD5C4] dark:border-[#323732] flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-editorial text-xl font-bold mb-1">
+                    الأسئلة الشائعة عن الكاتب جهاد{'\u00A0'}حجاج
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#5C5D57] dark:text-[#A6A8A0]">
+                    إجابات موجزة وموثّقة حول نشأة الكاتب وعضوياته ومجالات مؤلفاته وطريقة القراءة والتحميل.
+                  </p>
+                </div>
+                <AppLink
+                  route={{ page: 'faq' }}
+                  onNavigate={onNavigate}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>أسئلة شائعة</span>
+                  <ArrowLeft className="w-4 h-4" />
+                </AppLink>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 5B. FAQ PAGE (/faq) ==================== */}
+        {route.page === 'faq' && (
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+            <nav
+              aria-label="مسار الصفحة"
+              className="flex items-center gap-2 text-xs text-[#5C5D57] dark:text-[#A6A8A0] mb-6"
+            >
+              <AppLink
+                route={{ page: 'home' }}
+                onNavigate={onNavigate}
+                className="hover:underline"
+              >
+                الرئيسية
+              </AppLink>
+              <span>/</span>
+              <span className="text-[#262724] dark:text-[#F2EFE9] font-medium">
+                الأسئلة الشائعة
+              </span>
+            </nav>
+
+            <div className="bg-[#FAF7F0] dark:bg-[#1E211E] border border-[#DDD5C4] dark:border-[#323732] rounded-sm p-8 sm:p-12">
+              <div className="pb-8 border-b border-[#DDD5C4] dark:border-[#323732]">
+                <p className="text-xs text-[#193D33] dark:text-[#C8AA72] font-medium mb-2">
+                  معلومات موثقة من السيرة الرسمية والمكتبة الرقمية
+                </p>
+                <h1 className="font-editorial text-3xl sm:text-4xl lg:text-5xl font-bold mb-4">
+                  الأسئلة الشائعة عن الكاتب جهاد{'\u00A0'}حجاج
+                </h1>
+                <p className="text-sm sm:text-base text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed max-w-3xl">
+                  إجابات مباشرة وموثّقة حول سيرة الكاتب الصحفي والمفكر الإسلامي المصري جهاد محمد حجاج، ومسيرته الأدبية والصحفية، وعضوياته، ومجالات مؤلفاته، وكيفية قراءة وتحميل كتبه من الموقع الرسمي.
+                </p>
+              </div>
+
+              <div className="py-8 space-y-4">
+                {faqItems.map((item) => (
+                  <details
+                    key={item.number}
+                    open
+                    className="group bg-[#F5F0E6] dark:bg-[#161816] border border-[#DDD5C4] dark:border-[#323732] rounded-sm p-5 sm:p-6"
+                  >
+                    <summary className="list-none cursor-pointer flex items-start justify-between gap-4 font-editorial text-xl sm:text-2xl font-bold text-[#262724] dark:text-[#F2EFE9]">
+                      <span className="leading-snug">
+                        <span className="text-[#193D33] dark:text-[#C8AA72] ml-2">
+                          {item.number}.
+                        </span>
+                        {item.question}
+                      </span>
+                      <ChevronDown className="w-5 h-5 text-[#193D33] dark:text-[#C8AA72] shrink-0 mt-1 transition-transform group-open:rotate-180" />
+                    </summary>
+                    <div className="mt-4 pt-4 border-t border-[#DDD5C4]/70 dark:border-[#323732] text-sm sm:text-base text-[#262724] dark:text-[#F2EFE9] leading-loose space-y-3">
+                      <p>{item.answer}</p>
+                      {item.bullets && item.bullets.length > 0 && (
+                        <ul className="space-y-1.5 list-disc list-inside text-[#262724] dark:text-[#F2EFE9]">
+                          {item.bullets.map((b, idx) => (
+                            <li key={idx}>{b}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </details>
+                ))}
+              </div>
+
+              <div className="pt-8 border-t border-[#DDD5C4] dark:border-[#323732] flex flex-wrap items-center justify-between gap-4">
+                <p className="text-xs sm:text-sm text-[#5C5D57] dark:text-[#A6A8A0]">
+                  للمزيد من التفاصيل يمكنكم تصفح السيرة الذاتية الكاملة أو استكشاف المكتبة الرقمية.
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <AppLink
+                    route={{ page: 'about' }}
+                    onNavigate={onNavigate}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors"
+                  >
+                    <span>السيرة الذاتية للكاتب</span>
+                    <ArrowLeft className="w-4 h-4" />
+                  </AppLink>
+                  <AppLink
+                    route={{ page: 'books' }}
+                    onNavigate={onNavigate}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium border border-[#DDD5C4] dark:border-[#323732] text-[#262724] dark:text-[#F2EFE9] hover:border-[#193D33] dark:hover:border-[#C8AA72] rounded-sm transition-colors"
+                  >
+                    <span>تصفح المكتبة الرقمية</span>
+                  </AppLink>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -2164,6 +2283,15 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                     className="hover:text-[#D4BE94]"
                   >
                     السيرة الذاتية للكاتب
+                  </AppLink>
+                </li>
+                <li>
+                  <AppLink
+                    route={{ page: 'faq' }}
+                    onNavigate={onNavigate}
+                    className="hover:text-[#D4BE94]"
+                  >
+                    أسئلة شائعة
                   </AppLink>
                 </li>
                 <li>

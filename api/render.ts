@@ -10,15 +10,39 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { buildFaqItems } from '../src/lib/faq';
+import {
+  ABOUT_DESCRIPTION,
+  ABOUT_TITLE,
+  ADMIN_TITLE,
+  ARCHIVE_DESCRIPTION,
+  ARCHIVE_TITLE,
+  BOOKS_DESCRIPTION,
+  BOOKS_TITLE,
+  BRAND,
+  CONTACT_DESCRIPTION,
+  CONTACT_TITLE,
+  FAQ_DESCRIPTION,
+  FAQ_TITLE,
+  HOME_DESCRIPTION,
+  HOME_TITLE,
+  NOT_FOUND_TITLE,
+  SERIES_LIST_DESCRIPTION,
+  SERIES_LIST_TITLE,
+  clipText,
+  formatBookHeading,
+  getBookDescription,
+  getBookTitle,
+  getCategoryDescription,
+  getCategoryTitle,
+  getSeriesDescription,
+  getSeriesTitle,
+} from '../src/lib/seo';
 
 type Json = Record<string, any>;
 
 const API = (process.env.VITE_API_ORIGIN || '').replace(/\/+$/, '');
 const CONFIGURED_SITE = (process.env.SITE_URL || '').replace(/\/+$/, '');
-const BRAND = 'الكاتب جهاد حجاج';
-const DEFAULT_TITLE = `${BRAND} — الموقع الرسمي والمكتبة الرقمية`;
-const DEFAULT_DESC =
-  'الموقع الرسمي والمكتبة الرقمية لمؤلفات الكاتب الصحفي والمفكر الإسلامي جهاد حجاج في السيرة النبوية والتاريخ الإسلامي والكتب التربوية والثقافية. اقرأ الكتب وحمّلها مجانًا.';
 
 let template: { html: string; at: number } | null = null;
 let bootstrap: { data: Json; at: number } | null = null;
@@ -32,14 +56,7 @@ const esc = (value: unknown) =>
 
 const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 
-const clip = (text: string, max = 300) => {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (clean.length <= max) return clean;
-  const slice = clean.slice(0, max - 1);
-  const lastSpace = slice.lastIndexOf(' ');
-  const cut = lastSpace > Math.floor((max - 1) * 0.5) ? slice.slice(0, lastSpace) : slice;
-  return `${cut.trimEnd()}…`;
-};
+const clip = (text: string, max = 300) => clipText(text, max);
 
 const parseJson = <T,>(raw: unknown, fallback: T): T => {
   try {
@@ -124,6 +141,7 @@ const nav = `<nav aria-label="روابط الموقع"><ul>
 <li><a href="/books">المكتبة الرقمية</a></li>
 <li><a href="/series">السلاسل</a></li>
 <li><a href="/about">عن الكاتب</a></li>
+<li><a href="/faq">أسئلة شائعة</a></li>
 <li><a href="/contact">تواصل معنا</a></li>
 </ul></nav>`;
 
@@ -131,8 +149,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
   if (path === '/admin' || path.startsWith('/admin/')) {
     return {
       status: 200,
-      title: `لوحة التحكم | ${BRAND}`,
-      description: DEFAULT_DESC,
+      title: ADMIN_TITLE,
+      description: HOME_DESCRIPTION,
       path: '/admin',
       noIndex: true,
       schema: [],
@@ -164,15 +182,25 @@ async function buildPage(path: string, site: string): Promise<Page> {
   const person: Json = {
     '@type': 'Person',
     '@id': `${site}/#author`,
-    name: 'جهاد حجاج',
-    alternateName: ['جهاد محمد حجاج', 'Gehad Hagag'],
+    name: 'جهاد محمد حجاج',
+    alternateName: ['جهاد حجاج', 'الكاتب جهاد حجاج', 'Gehad Hagag', 'Gehad Mohamed Hagag'],
     honorificPrefix: 'الكاتب',
     jobTitle: settings.authorTitle || 'كاتب صحفي ومفكر إسلامي',
     birthDate: '1967-11-24',
+    disambiguatingDescription:
+      'كاتب صحفي ومفكر إسلامي مصري، مواليد 24 نوفمبر 1967، مؤلف أكثر من مائتي كتاب في السيرة النبوية والتاريخ الإسلامي، وعضو اتحاد كتاب مصر.',
     description: author.shortBio ? clip(author.shortBio, 400) : undefined,
     url: `${site}/`,
+    mainEntityOfPage: `${site}/about`,
     nationality: { '@type': 'Country', name: 'مصر' },
     knowsLanguage: 'ar',
+    memberOf: [
+      { '@type': 'Organization', name: 'اتحاد كتاب مصر' },
+      { '@type': 'Organization', name: 'المكتب الدائم للكتاب الأفريقيين والآسيويين' },
+      { '@type': 'Organization', name: 'اتحاد كتاب الأمم المتحدة' },
+      { '@type': 'Organization', name: 'جمعية اللسان العربي بجامعة الدول العربية' },
+    ],
+    ...(categories.length ? { knowsAbout: categories.map((c) => c.name) } : {}),
     ...(portrait ? { image: portrait } : {}),
     ...(sameAs.length ? { sameAs } : {}),
   };
@@ -181,7 +209,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
     '@id': `${site}/#website`,
     url: `${site}/`,
     name: settings.siteName || BRAND,
-    alternateName: ['جهاد حجاج', 'Gehad Hagag'],
+    alternateName: ['جهاد حجاج', 'موقع الكاتب جهاد حجاج'],
     inLanguage: 'ar',
     publisher: { '@id': `${site}/#author` },
   };
@@ -200,8 +228,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
     const featured = [...books].sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured)).slice(0, 24);
     return {
       status: 200,
-      title: DEFAULT_TITLE,
-      description: clip(settings.heroIntro || DEFAULT_DESC),
+      title: HOME_TITLE,
+      description: HOME_DESCRIPTION,
       path: '/',
       ogType: 'website',
       image: portrait,
@@ -211,13 +239,13 @@ async function buildPage(path: string, site: string): Promise<Page> {
           '@type': 'WebPage',
           '@id': `${site}/#webpage`,
           url: `${site}/`,
-          name: DEFAULT_TITLE,
+          name: HOME_TITLE,
           about: { '@id': `${site}/#author` },
           isPartOf: { '@id': `${site}/#website` },
           inLanguage: 'ar',
         },
       ],
-      body: `<h1>${esc(BRAND)}</h1><p>${esc(settings.heroIntro || DEFAULT_DESC)}</p>${
+      body: `<h1>الكاتب جهاد محمد حجاج</h1><p>${esc(settings.heroIntro || HOME_DESCRIPTION)}</p>${
         author.shortBio ? `<p>${esc(clip(author.shortBio, 500))}</p>` : ''
       }${featured.length ? `<h2>من مؤلفات الكاتب</h2><ul>${featured.map(bookLink).join('')}</ul>` : ''}${
         categories.length
@@ -233,8 +261,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
   if (path === '/books') {
     return {
       status: 200,
-      title: `المكتبة الرقمية وجميع مؤلفات جهاد حجاج | ${BRAND}`,
-      description: `تصفح واقرأ وحمّل جميع مؤلفات الكاتب جهاد حجاج${books.length ? ` (${books.length} كتابًا)` : ''} في السيرة النبوية والتاريخ الإسلامي والكتب التربوية والثقافية.`,
+      title: BOOKS_TITLE,
+      description: BOOKS_DESCRIPTION,
       path: '/books',
       schema: [
         ...base,
@@ -244,7 +272,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
                 '@type': 'CollectionPage',
                 '@id': `${site}/books#webpage`,
                 url: `${site}/books`,
-                name: 'مؤلفات جهاد حجاج',
+                name: 'مؤلفات الكاتب جهاد حجاج',
                 isPartOf: { '@id': `${site}/#website` },
                 inLanguage: 'ar',
                 mainEntity: {
@@ -261,7 +289,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
           : []),
         crumbs([['الرئيسية', '/'], ['المؤلفات', '/books']]),
       ],
-      body: `<h1>المكتبة الرقمية — مؤلفات جهاد حجاج</h1>${
+      body: `<h1>مؤلفات الكاتب جهاد حجاج</h1>${
         categories.length
           ? `<h2>أقسام المكتبة</h2><ul>${categories
               .map((c) => `<li><a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a></li>`)
@@ -290,8 +318,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
     const catPath = `/category/${encodeURIComponent(slug)}`;
     return {
       status: 200,
-      title: `${cat.name} — كتب جهاد حجاج | ${BRAND}`,
-      description: clip(cat.description || `كتب الكاتب جهاد حجاج في قسم ${cat.name}: اقرأ أونلاين أو حمّل مجانًا.`),
+      title: getCategoryTitle(cat.name),
+      description: getCategoryDescription(cat.name, cat.description),
       path: catPath,
       schema: [
         ...base,
@@ -353,7 +381,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
     const b = { ...listed, ...book };
     const url = `/book/${encodeURIComponent(slug)}`;
     const cover = absolute(site, b.coverUrl);
-    const desc = b.seoDescription || b.shortDescription || b.fullDescription || `كتاب «${b.title}» للكاتب جهاد حجاج — اقرأه أونلاين أو حمّله مجانًا.`;
+    const metaDesc = getBookDescription(b.title, b.seoDescription, b.shortDescription);
+    const schemaDesc = b.seoDescription || b.shortDescription || b.fullDescription || metaDesc;
     const cats: Json[] = b.categories || [];
     const seriesParts = ((b.seriesLinks || []) as Json[])
       .filter((l) => l.seriesTitle && l.seriesSlug)
@@ -372,7 +401,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
       url: `${site}${url}`,
       inLanguage: 'ar',
       bookFormat: 'https://schema.org/EBook',
-      description: clip(desc, 500),
+      description: clip(schemaDesc, 500),
       ...(b.isbn ? { isbn: b.isbn } : {}),
       ...(b.pageCount ? { numberOfPages: b.pageCount } : {}),
       ...(b.publisher ? { publisher: { '@type': 'Organization', name: b.publisher } } : {}),
@@ -389,13 +418,13 @@ async function buildPage(path: string, site: string): Promise<Page> {
     };
     return {
       status: 200,
-      title: `${b.seoTitle || `كتاب ${b.title}`} — جهاد حجاج | ${BRAND}`,
-      description: clip(desc),
+      title: getBookTitle(b.title, b.seoTitle),
+      description: metaDesc,
       path: url,
       ogType: 'book',
       image: cover,
       schema: [...base, bookSchema, crumbs([['الرئيسية', '/'], ['المؤلفات', '/books'], [b.title, url]])],
-      body: `<h1>${esc(b.title)}</h1>${b.subtitle ? `<p>${esc(b.subtitle)}</p>` : ''}<p>تأليف: <a href="/about">الكاتب جهاد حجاج</a></p>${
+      body: `<h1>${esc(formatBookHeading(b.title))}</h1>${b.subtitle ? `<p>${esc(b.subtitle)}</p>` : ''}<p>تأليف: <a href="/about">الكاتب جهاد محمد حجاج</a></p>${
         cover ? `<img src="${esc(cover)}" alt="غلاف كتاب ${esc(b.title)}" width="300" />` : ''
       }<p>${esc(b.fullDescription || b.shortDescription || '')}</p><ul>${[
         b.publisher && `<li>الناشر: ${esc(b.publisher)}</li>`,
@@ -413,8 +442,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
   if (path === '/series') {
     return {
       status: 200,
-      title: `سلاسل كتب جهاد حجاج | ${BRAND}`,
-      description: 'سلاسل مؤلفات الكاتب جهاد حجاج مرتبة حسب السلسلة والجزء.',
+      title: SERIES_LIST_TITLE,
+      description: SERIES_LIST_DESCRIPTION,
       path: '/series',
       schema: [
         ...base,
@@ -464,8 +493,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
     const url = `/series/${encodeURIComponent(slug)}`;
     return {
       status: 200,
-      title: `سلسلة ${s.title} — جهاد حجاج | ${BRAND}`,
-      description: clip(s.description || `جميع أجزاء سلسلة ${s.title} للكاتب جهاد حجاج.`),
+      title: getSeriesTitle(s.title),
+      description: getSeriesDescription(s.title, s.description),
       path: url,
       image: absolute(site, s.coverUrl),
       schema: [
@@ -490,11 +519,10 @@ async function buildPage(path: string, site: string): Promise<Page> {
   if (path === '/about') {
     const milestones = parseJson<Array<Json>>(author.milestonesJson, []);
     const achievements = parseJson<string[]>(author.achievementsJson, []);
-    const aboutTitle = `السيرة الذاتية للكاتب جهاد حجاج | ${BRAND}`;
     return {
       status: 200,
-      title: aboutTitle,
-      description: clip(author.shortBio || DEFAULT_DESC),
+      title: ABOUT_TITLE,
+      description: ABOUT_DESCRIPTION,
       path: '/about',
       ogType: 'profile',
       image: portrait,
@@ -505,14 +533,14 @@ async function buildPage(path: string, site: string): Promise<Page> {
           '@type': 'ProfilePage',
           '@id': `${site}/about#webpage`,
           url: `${site}/about`,
-          name: aboutTitle,
+          name: ABOUT_TITLE,
           mainEntity: { '@id': `${site}/#author` },
           isPartOf: { '@id': `${site}/#website` },
           inLanguage: 'ar',
         },
         crumbs([['الرئيسية', '/'], ['عن الكاتب', '/about']]),
       ],
-      body: `<h1>الكاتب جهاد حجاج — السيرة الذاتية</h1>${String(author.fullBio || author.shortBio || '')
+      body: `<h1>سيرة الكاتب جهاد محمد حجاج</h1>${String(author.fullBio || author.shortBio || '')
         .split(/\n+/)
         .filter(Boolean)
         .map((p) => `<p>${esc(p)}</p>`)
@@ -522,7 +550,48 @@ async function buildPage(path: string, site: string): Promise<Page> {
         milestones.length
           ? `<h2>محطات</h2><ul>${milestones.map((m) => `<li>${esc(m.year)}: ${esc(m.title)}${m.description ? ` — ${esc(m.description)}` : ''}</li>`).join('')}</ul>`
           : ''
-      }${achievements.length ? `<h2>العضويات والإنجازات</h2><ul>${achievements.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}`,
+      }${achievements.length ? `<h2>العضويات والإنجازات</h2><ul>${achievements.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}<p><a href="/faq">أسئلة شائعة عن الكاتب جهاد حجاج</a></p>`,
+      bootstrapData: data,
+    };
+  }
+
+  if (path === '/faq') {
+    const faqItems = buildFaqItems(categories.map((c) => c.name));
+    const faqSchema: Json = {
+      '@type': 'FAQPage',
+      '@id': `${site}/faq#faq`,
+      url: `${site}/faq`,
+      name: FAQ_TITLE,
+      inLanguage: 'ar',
+      isPartOf: { '@id': `${site}/#website` },
+      about: { '@id': `${site}/#author` },
+      mainEntity: faqItems.map((item) => ({
+        '@type': 'Question',
+        name: item.question,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.schemaAnswer,
+        },
+      })),
+    };
+    const faqBody = faqItems
+      .map(
+        (item) =>
+          `<section><h2>${esc(item.number)}. ${esc(item.question)}</h2><p>${esc(item.answer)}</p>${
+            item.bullets?.length
+              ? `<ul>${item.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>`
+              : ''
+          }</section>`
+      )
+      .join('');
+    return {
+      status: 200,
+      title: FAQ_TITLE,
+      description: FAQ_DESCRIPTION,
+      path: '/faq',
+      image: portrait,
+      schema: [...base, faqSchema, crumbs([['الرئيسية', '/'], ['الأسئلة الشائعة', '/faq']])],
+      body: `<h1>الأسئلة الشائعة عن الكاتب جهاد حجاج</h1>${faqBody}`,
       bootstrapData: data,
     };
   }
@@ -541,8 +610,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
 
     return {
       status: 200,
-      title: `تواصل مع الكاتب جهاد حجاج | ${BRAND}`,
-      description: 'وسائل التواصل مع الكاتب الصحفي جهاد حجاج.',
+      title: CONTACT_TITLE,
+      description: CONTACT_DESCRIPTION,
       path: '/contact',
       schema: [...base, { '@type': 'ContactPage', url: `${site}/contact`, inLanguage: 'ar' }],
       body: `<h1>تواصل مع الكاتب جهاد حجاج</h1><p>نرحب بتواصلكم واستفساراتكم حول مؤلفات وإصدارات الكاتب جهاد حجاج وطلبات النشر والتوزيع.</p>${
@@ -555,8 +624,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
   if (path === '/archive') {
     return {
       status: 200,
-      title: `الأرشيف الصحفي | ${BRAND}`,
-      description: 'الأرشيف الصحفي والمقالات التاريخية للكاتب جهاد حجاج.',
+      title: ARCHIVE_TITLE,
+      description: ARCHIVE_DESCRIPTION,
       path: '/archive',
       noIndex: settings.archivePublicEnabled !== true,
       schema: base,
@@ -571,8 +640,8 @@ async function buildPage(path: string, site: string): Promise<Page> {
 function notFound(schema: Json[], path: string, bootstrapData?: Json | null): Page {
   return {
     status: 404,
-    title: `الصفحة غير موجودة | ${BRAND}`,
-    description: DEFAULT_DESC,
+    title: NOT_FOUND_TITLE,
+    description: HOME_DESCRIPTION,
     path,
     noIndex: true,
     schema,

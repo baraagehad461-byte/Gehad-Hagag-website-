@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { BookItem } from '../types/cms.ts';
+import { HOME_DESCRIPTION, HOME_TITLE } from '../lib/seo.ts';
 
 interface SeoHeadProps {
   title?: string;
@@ -19,13 +20,8 @@ export const SeoHead: React.FC<SeoHeadProps> = ({
   breadcrumbs = [],
 }) => {
   useEffect(() => {
-    const officialBrand = 'الكاتب جهاد حجاج';
-    const fullTitle = title
-      ? `${title} | ${officialBrand}`
-      : `${officialBrand} — الموقع الرسمي والمكتبة الرقمية`;
-    const metaDesc =
-      description ||
-      'الموقع الشخصي الرسمي والمكتبة الرقمية الشاملة لمؤلفات الكاتب الصحفي والمؤلف جهاد حجاج.';
+    const fullTitle = title || HOME_TITLE;
+    const metaDesc = description || HOME_DESCRIPTION;
 
     document.title = fullTitle;
 
