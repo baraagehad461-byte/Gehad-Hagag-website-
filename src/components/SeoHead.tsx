@@ -1,4 +1,3 @@
-import { assetUrl } from '../lib/backend.ts';
 import React, { useEffect } from 'react';
 import { BookItem } from '../types/cms.ts';
 
@@ -49,7 +48,7 @@ export const SeoHead: React.FC<SeoHeadProps> = ({
       'meta[name="robots"]',
       'name',
       'robots',
-      noIndex ? 'noindex, nofollow' : 'index, follow'
+      noIndex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1'
     );
 
     const origin = window.location.origin;
@@ -64,67 +63,9 @@ export const SeoHead: React.FC<SeoHeadProps> = ({
     }
     canonicalEl.setAttribute('href', cleanUrl);
 
-    // Build Schema.org JSON-LD graph without inventing unavailable metadata
-    const graph: any[] = [
-      {
-        '@type': 'Person',
-        '@id': `${origin}/#author`,
-        name: 'جهاد حجاج',
-        honorificPrefix: 'الكاتب',
-        jobTitle: 'كاتب صحفي ومفكر إسلامي',
-        url: origin,
-      },
-    ];
-
-    if (book && book.status === 'published') {
-      const bookSchema: Record<string, any> = {
-        '@type': 'Book',
-        name: book.title,
-        author: { '@id': `${origin}/#author` },
-        url: cleanUrl,
-        inLanguage: 'ar',
-      };
-      if (book.shortDescription || book.fullDescription) {
-        bookSchema.description = book.shortDescription || book.fullDescription;
-      }
-      if (book.isbn) bookSchema.isbn = book.isbn;
-      if (book.pageCount) bookSchema.numberOfPages = book.pageCount;
-      if (book.publisher) {
-        bookSchema.publisher = { '@type': 'Organization', name: book.publisher };
-      }
-      if (book.publicationYear) {
-        bookSchema.datePublished = String(book.publicationYear);
-      }
-      if (book.coverUrl) {
-        bookSchema.image = new URL(assetUrl(book.coverUrl), origin).href;
-      }
-      graph.push(bookSchema);
-    }
-
-    if (breadcrumbs.length > 0) {
-      graph.push({
-        '@type': 'BreadcrumbList',
-        itemListElement: breadcrumbs.map((b, idx) => ({
-          '@type': 'ListItem',
-          position: idx + 1,
-          name: b.name,
-          item: `${origin}${b.path}`,
-        })),
-      });
-    }
-
-    let ldScript = document.getElementById('schema-org-ld') as HTMLScriptElement | null;
-    if (!ldScript) {
-      ldScript = document.createElement('script');
-      ldScript.id = 'schema-org-ld';
-      ldScript.type = 'application/ld+json';
-      document.head.appendChild(ldScript);
-    }
-    ldScript.textContent = JSON.stringify({
-      '@context': 'https://schema.org',
-      '@graph': graph,
-    });
-  }, [title, description, canonicalPath, noIndex, book, breadcrumbs]);
+    // Schema.org JSON-LD is rendered per URL on the server (api/render.ts), which
+    // is what search engines read; it is not rewritten on client-side navigation.
+  }, [title, description, canonicalPath, noIndex]);
 
   return null;
 };
