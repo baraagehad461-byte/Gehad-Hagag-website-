@@ -1,4 +1,3 @@
-const apiOrigin = (process.env.VITE_API_ORIGIN || '').replace(/\/+$/, '');
 // The one public address. Every other host (www, *.vercel.app aliases) redirects here
 // so Google indexes a single copy of each page.
 const siteUrl = (process.env.SITE_URL || '').replace(/\/+$/, '');
@@ -16,19 +15,25 @@ export const config = {
   outputDirectory: 'dist',
   functions: {
     'api/render.ts': { includeFiles: 'dist/app-shell.html', maxDuration: 10 },
+    'api/sitemap.ts': { maxDuration: 10 },
   },
-  redirects: aliasHosts.map((host) => ({
-    source: '/:path*',
-    has: [{ type: 'host', value: host }],
-    destination: `${siteUrl}/:path*`,
-    permanent: true,
-  })),
+  redirects: aliasHosts.flatMap((host) => [
+    {
+      source: '/',
+      has: [{ type: 'host', value: host }],
+      destination: `${siteUrl}/`,
+      permanent: true,
+    },
+    {
+      source: '/:path*',
+      has: [{ type: 'host', value: host }],
+      destination: `${siteUrl}/:path*`,
+      permanent: true,
+    },
+  ]),
   rewrites: [
-    ...(apiOrigin ? [
-      { source: '/robots.txt', destination: `${apiOrigin}/robots.txt` },
-      { source: '/sitemap.xml', destination: `${apiOrigin}/sitemap.xml` },
-    ] : []),
-    { source: '/((?!assets/|api/|robots\\.txt$|sitemap\\.xml$).*)', destination: '/api/render?path=/$1' },
+    { source: '/sitemap.xml', destination: '/api/sitemap' },
+    { source: '/((?!assets/|api/|robots\\.txt$|sitemap\\.xml$|[0-9a-f]{32}\\.txt$).*)', destination: '/api/render?path=/$1' },
   ],
   headers: [
     { source: '/admin/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] },
