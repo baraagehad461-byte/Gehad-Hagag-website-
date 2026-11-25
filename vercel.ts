@@ -33,7 +33,7 @@ export const config = {
   ]),
   rewrites: [
     { source: '/sitemap.xml', destination: '/api/sitemap' },
-    { source: '/((?!assets/|api/|robots\\.txt$|sitemap\\.xml$|[0-9a-f]{32}\\.txt$).*)', destination: '/api/render?path=/$1' },
+    { source: '/((?!assets/|api/|robots\\.txt$|sitemap\\.xml$|llms\\.txt$|[0-9a-f]{32}\\.txt$).*)', destination: '/api/render?path=/$1' },
   ],
   headers: [
     { source: '/admin/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] },

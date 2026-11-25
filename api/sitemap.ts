@@ -62,6 +62,7 @@ function buildSitemapXml(data: Json, site: string): string {
     { loc: `${site}/books`, lastmod: latestLastmod(settingsDate, ...bookDates) },
     { loc: `${site}/series`, lastmod: latestLastmod(settingsDate, ...seriesDates, ...bookDates) },
     { loc: `${site}/about`, lastmod: latestLastmod(authorDate, settingsDate) },
+    { loc: `${site}/faq`, lastmod: latestLastmod(authorDate, settingsDate) },
     { loc: `${site}/contact`, lastmod: latestLastmod(settingsDate) },
   ];
 
