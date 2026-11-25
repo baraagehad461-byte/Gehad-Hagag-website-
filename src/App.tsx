@@ -394,7 +394,7 @@ export default function App() {
       const b =
         detailBook && detailBook.slug === publicRoute.slug ? detailBook : listedBook;
       return {
-        title: b ? b.seoTitle || b.title : 'تفاصيل الكتاب',
+        title: b ? `${b.seoTitle || `كتاب ${b.title}`} — جهاد حجاج` : 'تفاصيل الكتاب',
         description: b ? b.seoDescription || b.shortDescription || undefined : undefined,
         canonicalPath: `/book/${publicRoute.slug}`,
         book: b,
@@ -411,40 +411,40 @@ export default function App() {
       if (publicRoute.categorySlug) {
         const cat = categories.find((c) => c.slug === publicRoute.categorySlug);
         return {
-          title: cat ? `قسم ${cat.name}` : 'المكتبة الرقمية',
+          title: cat ? `${cat.name} — كتب جهاد حجاج` : 'المكتبة الرقمية',
           description: cat?.description || undefined,
           canonicalPath: `/category/${publicRoute.categorySlug}`,
         };
       }
       return {
-        title: 'المكتبة الرقمية وجميع المؤلفات',
+        title: 'المكتبة الرقمية وجميع مؤلفات جهاد حجاج',
         canonicalPath: '/books',
       };
     }
     if (publicRoute.page === 'series_list') {
       return {
-        title: 'سلاسل الكتب والموسوعات',
+        title: 'سلاسل كتب جهاد حجاج',
         canonicalPath: '/series',
       };
     }
     if (publicRoute.page === 'series_detail') {
       const s = series.find((item) => item.slug === publicRoute.slug);
       return {
-        title: s ? `سلسلة ${s.title}` : 'تفاصيل السلسلة',
+        title: s ? `سلسلة ${s.title} — جهاد حجاج` : 'تفاصيل السلسلة',
         description: s?.description || undefined,
         canonicalPath: `/series/${publicRoute.slug}`,
       };
     }
     if (publicRoute.page === 'about') {
       return {
-        title: 'السيرة الذاتية والمسيرة الأدبية والصحفية',
+        title: 'السيرة الذاتية للكاتب جهاد حجاج',
         description: authorProfile?.shortBio,
         canonicalPath: '/about',
       };
     }
     if (publicRoute.page === 'contact') {
       return {
-        title: 'تواصل معنا',
+        title: 'تواصل مع الكاتب جهاد حجاج',
         canonicalPath: '/contact',
       };
     }
