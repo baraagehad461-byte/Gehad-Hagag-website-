@@ -11,7 +11,7 @@ export const config = {
   installCommand: 'npx --yes --package=bun@1.4.4 -- bun install --frozen-lockfile',
   // index.html becomes app-shell.html so "/" is not served statically: every page goes
   // through api/render.ts, which injects per-page meta tags and crawlable content.
-  buildCommand: 'npx --yes --package=bun@1.4.4 -- bun run build && mv dist/index.html dist/app-shell.html',
+  buildCommand: 'node scripts/check-api-imports.mjs && npx --yes --package=bun@1.4.4 -- bun run build && mv dist/index.html dist/app-shell.html',
   outputDirectory: 'dist',
   functions: {
     'api/render.ts': { includeFiles: 'dist/app-shell.html', maxDuration: 10 },
