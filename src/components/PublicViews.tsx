@@ -8,7 +8,6 @@ import {
   Moon,
   Search,
   Share2,
-  Shield,
   Sun,
   User,
   X,
@@ -412,12 +411,10 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() =>
-                isAdminLoggedIn ? onOpenAdmin() : onNavigate({ page: 'books' })
-              }
+              onClick={() => onNavigate({ page: 'books' })}
               className="px-4 py-2 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors whitespace-nowrap shrink-0"
             >
-              {isAdminLoggedIn ? 'لوحة التحكم' : 'تصفح المكتبة'}
+              تصفح المكتبة
             </button>
 
             <button
@@ -496,17 +493,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
             >
               تواصل معنا
             </button>
-            <div className="pt-2 border-t border-[#DDD5C4] dark:border-[#323732] flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenAdmin();
-                  setMobileMenuOpen(false);
-                }}
-                className="text-xs font-medium text-[#193D33] dark:text-[#C8AA72] py-1"
-              >
-                لوحة الإدارة
-              </button>
+            <div className="pt-2 border-t border-[#DDD5C4] dark:border-[#323732] flex items-center justify-end">
               <button
                 type="button"
                 onClick={onToggleDarkMode}
@@ -690,18 +677,11 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                           <div className="bg-[#FAF7F0] dark:bg-[#1E211E] border border-[#DDD5C4] dark:border-[#323732] rounded-sm p-8 sm:p-12 text-center max-w-2xl mx-auto">
                             <Library className="w-10 h-10 text-[#193D33] dark:text-[#C8AA72] mx-auto mb-3 stroke-[1.5]" />
                             <h3 className="font-editorial text-2xl font-bold mb-2">
-                              المكتبة الرقمية جاهزة لإضافة المؤلفات
+                              المكتبة الرقمية قيد التجهيز
                             </h3>
                             <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed mb-6">
-                              تم تهيئة قاعدة البيانات الرسمية لـ الكاتب جهاد{'\u00A0'}حجاج بدون أي كتب تجريبية وهمية. يمكنك الآن الدخول إلى لوحة التحكم وإضافة المؤلفات ورفع ملفات الـ PDF والأغلفة.
+                              سيتم نشر مؤلفات الكاتب جهاد{'\u00A0'}حجاج هنا قريبًا، تابعونا.
                             </p>
-                            <button
-                              type="button"
-                              onClick={onOpenAdmin}
-                              className="px-5 py-2.5 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors"
-                            >
-                              الانتقال إلى لوحة التحكم لإضافة أول كتاب
-                            </button>
                           </div>
                         )}
                       </div>
@@ -1124,18 +1104,10 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 </h2>
                 <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6 leading-relaxed">
                   {books.length === 0
-                    ? 'المكتبة الرقمية جاهزة لاستقبال المؤلفات الحقيقية من خلال لوحة التحكم الخاصة بـ الكاتب جهاد حجاج.'
+                    ? 'سيتم نشر مؤلفات الكاتب جهاد حجاج هنا قريبًا، تابعونا.'
                     : 'جرّب البحث بكلمات أخرى أو استعراض جميع الأقسام المتاحة.'}
                 </p>
-                {books.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={onOpenAdmin}
-                    className="px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
-                  >
-                    الدخول إلى لوحة التحكم لإضافة الكتب
-                  </button>
-                ) : (
+                {books.length === 0 ? null : (
                   <button
                     type="button"
                     onClick={() => {
@@ -1565,7 +1537,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   لم تتم إضافة سلاسل كتب بعد
                 </h2>
                 <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6">
-                  يمكنك إنشاء السلاسل وترتيب أجزائها بسهولة من قسم «إدارة السلاسل» في لوحة التحكم.
+                  ستظهر سلاسل مؤلفات الكاتب هنا فور نشرها.
                 </p>
               </div>
             )}
@@ -1772,7 +1744,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   الأرشيف الصحفي غير مفعّل للجمهور حالياً
                 </h1>
                 <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6">
-                  هذا القسم مخصص للأرشيف الصحفي والمقالات التاريخية ويتم التحكم في إتاحته من خلال لوحة التحكم.
+                  هذا القسم مخصص للأرشيف الصحفي والمقالات التاريخية، وسيتاح للجمهور قريبًا.
                 </p>
                 <button
                   type="button"
@@ -2187,7 +2159,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
 
             <div className="md:col-span-3 space-y-3">
               <h3 className="font-editorial text-lg font-bold text-[#D4BE94]">
-                إعدادات العرض والإدارة
+                إعدادات العرض
               </h3>
               <div className="flex flex-col items-start gap-2.5 text-xs">
                 <button
@@ -2199,14 +2171,6 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   <span>{darkMode ? 'تفعيل الوضع النهاري' : 'تفعيل الوضع الليلي المريح للقراءة'}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={onOpenAdmin}
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-sm bg-[#122D25] border border-[#B2945D]/30 text-[#D4BE94] hover:text-[#F5F0E6] transition-colors"
-                >
-                  <Shield className="w-4 h-4" />
-                  <span>بوابة الإدارة ولوحة التحكم</span>
-                </button>
               </div>
 
               {/* Direct WhatsApp & Social Links if configured */}
