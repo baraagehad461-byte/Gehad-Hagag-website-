@@ -10,7 +10,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { buildFaqItems } from '../src/lib/faq';
+import { buildFaqItems } from '../src/lib/faq.js';
 import {
   ABOUT_DESCRIPTION,
   ABOUT_TITLE,
@@ -37,7 +37,7 @@ import {
   getCategoryTitle,
   getSeriesDescription,
   getSeriesTitle,
-} from '../src/lib/seo';
+} from '../src/lib/seo.js';
 
 type Json = Record<string, any>;
 
