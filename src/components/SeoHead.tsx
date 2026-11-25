@@ -56,12 +56,16 @@ export const SeoHead: React.FC<SeoHeadProps> = ({
     setMetaTag('meta[property="og:url"]', 'property', 'og:url', cleanUrl);
 
     let canonicalEl = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
-    if (!canonicalEl) {
-      canonicalEl = document.createElement('link');
-      canonicalEl.setAttribute('rel', 'canonical');
-      document.head.appendChild(canonicalEl);
+    if (noIndex) {
+      canonicalEl?.remove();
+    } else {
+      if (!canonicalEl) {
+        canonicalEl = document.createElement('link');
+        canonicalEl.setAttribute('rel', 'canonical');
+        document.head.appendChild(canonicalEl);
+      }
+      canonicalEl.setAttribute('href', cleanUrl);
     }
-    canonicalEl.setAttribute('href', cleanUrl);
 
     // Schema.org JSON-LD is rendered per URL on the server (api/render.ts), which
     // is what search engines read; it is not rewritten on client-side navigation.
