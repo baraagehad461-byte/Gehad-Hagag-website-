@@ -324,7 +324,9 @@ async function buildPage(path: string, site: string): Promise<Page> {
           ? `<h2>أقسام المكتبة</h2><ul>${categories
               .map(
                 (c) =>
-                  `<li><a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a>${
+                  `<li><a href="/category/${encodeURIComponent(c.slug)}"${
+                    Number(c.bookCount) > 0 ? '' : ' rel="nofollow"'
+                  }>${esc(c.name)}</a>${
                     Number(c.bookCount) > 0 ? ` — ${esc(c.bookCount)} كتاب متاح` : ''
                   }</li>`
               )
@@ -344,6 +346,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
           : books.length <= 10
             ? `${books.length} كتب متاحة`
             : `${books.length} كتابًا متاحًا`;
+    const pendingTitles = BIBLIOGRAPHY_ENTRIES.filter((entry) => !entry.slug).slice(0, 12);
     const groups = new Map<string, Json[]>();
     for (const b of [...books].sort((x, y) => String(x.title).localeCompare(String(y.title), 'ar'))) {
       const key = alphaKey(String(b.title));
@@ -400,12 +403,22 @@ async function buildPage(path: string, site: string): Promise<Page> {
           ? `<h2>أقسام المكتبة</h2><ul>${categories
               .map(
                 (c) =>
-                  `<li><a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a>${
+                  `<li><a href="/category/${encodeURIComponent(c.slug)}"${
+                    Number(c.bookCount) > 0 ? '' : ' rel="nofollow"'
+                  }>${esc(c.name)}</a>${
                     Number(c.bookCount) > 0 ? ` (${esc(c.bookCount)} كتاب)` : ''
                   }</li>`
               )
               .join('')}</ul>`
           : ''
+      }${pendingTitles.length
+        ? `<h2>مؤلفات موثّقة قيد النشر الرقمي</h2><p>هذه عناوين موثّقة من مؤلفات الكاتب جهاد محمد حجاج لم تُنشر نسخها الرقمية على الموقع بعد، وبياناتها (دار النشر وسنة الإصدار) مذكورة كما وردت في المصادر:</p><ul>${pendingTitles
+            .map((entry) => {
+              const meta = [entry.publisher, entry.year].filter(Boolean).join(' — ');
+              return `<li>«${esc(entry.title)}»${meta ? ` — ${esc(meta)}` : ''}</li>`;
+            })
+            .join('')}</ul><p>راجع <a href="/bibliography">فهرس المؤلفات الموثّق</a> للقائمة الكاملة ومصدر كل عنوان.</p>`
+        : ''
       }<h2>عن المؤلف</h2><p>${esc(clip(author.shortBio || '', 400) || 'الكاتب جهاد محمد حجاج، كاتب صحفي ومفكر إسلامي مصري، عضو اتحاد كتاب مصر.')} <a href="/about">السيرة الكاملة</a>.</p>`,
       bootstrapData: data,
     };
