@@ -1,17 +1,26 @@
+import 'dotenv/config';
 import express, { Request, Response } from 'express';
+import compression from 'compression';
 import { createServer as createViteServer } from 'vite';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import * as dotenv from 'dotenv';
-import { adminAuth } from './src/lib/firebase-admin.ts';
+import { matchesArabicSearch } from './src/lib/arabic-utils.ts';
+import { sql } from 'drizzle-orm';
+import { db } from './src/db/index.ts';
+import { createPdfPreviewTicket, isValidPdfPreviewTicket } from './src/lib/pdf-tickets.ts';
 import {
   AuthRequest,
   requireAuth,
   requireRoles,
-  syncAuthenticatedUser,
 } from './src/middleware/auth.ts';
+import {
+  getCachedPublicBootstrapData,
+  getPublicBootstrapSnapshot,
+  invalidatePublicBootstrapCache,
+  weakEtag,
+} from './src/lib/public-cache.ts';
 import {
   bulkUpdateBooks,
   deleteArticleRecord,
@@ -22,7 +31,8 @@ import {
   getAnalyticsReport,
   getBookById,
   getBookFileById,
-  getPublicBootstrapData,
+  getPublicBookBySlug,
+  getPublicBookSearchDescriptions,
   listNewsletterSubscribers,
   manageAdminInvitation,
   mergeOrDeleteCategory,
@@ -41,9 +51,7 @@ import {
   updateSiteSettingsRecord,
 } from './src/db/repository.ts';
 
-dotenv.config();
-
-const UPLOAD_ROOT = path.resolve(process.cwd(), 'uploads');
+const UPLOAD_ROOT = path.resolve(process.env.UPLOAD_ROOT || 'uploads');
 const COVERS_DIR = path.join(UPLOAD_ROOT, 'covers');
 const PDFS_DIR = path.join(UPLOAD_ROOT, 'pdfs');
 const ARCHIVE_DIR = path.join(UPLOAD_ROOT, 'archive');
@@ -72,6 +80,23 @@ const storage = multer.diskStorage({
   },
 });
 
+async function matchesUploadSignature(file: Express.Multer.File): Promise<boolean> {
+  const handle = await fs.promises.open(file.path, 'r');
+  try {
+    const header = Buffer.alloc(12);
+    const { bytesRead } = await handle.read(header);
+    switch (file.mimetype) {
+      case 'application/pdf': return bytesRead >= 5 && header.subarray(0, 5).toString('ascii') === '%PDF-';
+      case 'image/jpeg': return bytesRead >= 3 && header.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+      case 'image/png': return bytesRead >= 8 && header.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+      case 'image/webp': return bytesRead >= 12 && header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WEBP';
+      default: return false;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 const upload = multer({
   storage,
   limits: {
@@ -92,11 +117,106 @@ const upload = multer({
   },
 });
 
+const COMPRESSIBLE_CONTENT_TYPES = [
+  'application/json',
+  'application/javascript',
+  'application/xml',
+  'application/rss+xml',
+  'application/atom+xml',
+  'application/manifest+json',
+  'image/svg+xml',
+  'text/',
+];
+
+/**
+ * Compression policy:
+ * - Compress text/JSON/XML/JS/CSS/SVG payloads (the public bootstrap is the
+ *   biggest win: it is served to every visitor).
+ * - Never touch PDFs — neither the inline reader stream nor the download
+ *   stream — and never touch already-compressed binary assets.
+ */
+function shouldCompressResponse(req: Request, res: Response): boolean {
+  if (/^\/api\/books\/[^/]+\/(read-pdf|download-pdf)\/?$/.test(req.path)) {
+    return false;
+  }
+  const contentType = String(res.getHeader('Content-Type') || '').toLowerCase();
+  if (!contentType) return false;
+  if (contentType.includes('application/pdf')) return false;
+  if (String(res.getHeader('Cache-Control') || '').includes('no-transform')) return false;
+  return COMPRESSIBLE_CONTENT_TYPES.some((type) => contentType.startsWith(type));
+}
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
+  const production = process.env.NODE_ENV === 'production';
+  const allowedOrigins = new Set(
+    (process.env.ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean)
+  );
+  if (production) {
+    for (const name of ['APP_URL', 'FIREBASE_PROJECT_ID', 'INITIAL_SUPER_ADMIN_EMAIL']) {
+      if (!process.env[name]?.trim()) throw new Error(`${name} is required in production.`);
+    }
+    if (allowedOrigins.size === 0) throw new Error('ALLOWED_ORIGINS is required in production.');
+    if (process.env.FIREBASE_AUTH_EMULATOR_HOST) throw new Error('Firebase emulation is disabled in production.');
+    for (const origin of [process.env.APP_URL!, ...allowedOrigins]) {
+      const url = new URL(origin);
+      if (url.protocol !== 'https:' || url.origin !== origin) {
+        throw new Error('APP_URL and ALLOWED_ORIGINS must contain HTTPS origins without trailing slashes.');
+      }
+    }
+  }
+
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+  app.use('/api', (req, res, next) => {
+    res.vary('Origin');
+    const origin = req.get('Origin');
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Range');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Disposition, ETag');
+    }
+    if (req.method === 'OPTIONS') return res.sendStatus(origin && allowedOrigins.has(origin) ? 204 : 403);
+    if (req.path.startsWith('/admin/') || req.path.startsWith('/auth/')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    next();
+  });
+
+  app.get('/healthz', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      await db.execute(sql`SELECT 1`);
+      res.json({ status: 'ok' });
+    } catch {
+      res.status(503).json({ status: 'unavailable' });
+    }
+  });
+
+  app.use(compression({ threshold: 1024, filter: shouldCompressResponse }));
   app.use(express.json({ limit: '10mb' }));
+
+  // Central public-cache invalidation: every successful admin mutation (books,
+  // categories, series, settings, author profile, articles, CSV imports, bulk
+  // operations, soft-delete/restore, and their related rows) drops the cached
+  // public bootstrap immediately.
+  app.use('/api/admin', (req: Request, res: Response, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      res.on('finish', () => {
+        if (res.statusCode < 400) {
+          invalidatePublicBootstrapCache();
+        }
+      });
+    }
+    next();
+  });
 
   // Serve public cover images and portraits with safe caching headers
   app.use(
@@ -106,13 +226,22 @@ async function startServer() {
       fallthrough: false,
     })
   );
-  app.use(
-    '/uploads/archive',
-    express.static(ARCHIVE_DIR, {
-      maxAge: '1d',
-      fallthrough: false,
-    })
-  );
+  app.get('/uploads/archive/:filename', async (req, res, next) => {
+    try {
+      const url = `/uploads/archive/${req.params.filename}`;
+      const { settings, articles } = await getCachedPublicBootstrapData();
+      if (!settings?.archivePublicEnabled || !articles.some(
+        (article) => article.scannedImageUrl === url || article.pdfUrl === url
+      )) return res.sendStatus(404);
+      res.sendFile(req.params.filename, {
+        root: ARCHIVE_DIR,
+        dotfiles: 'deny',
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // Dynamic robots.txt
   app.get('/robots.txt', (req: Request, res: Response) => {
@@ -134,7 +263,7 @@ async function startServer() {
         /\/$/,
         ''
       );
-      const data = await getPublicBootstrapData();
+      const data = await getCachedPublicBootstrapData();
 
       const urls: Array<{ loc: string; priority: string }> = [
         { loc: `${baseUrl}/`, priority: '1.0' },
@@ -175,6 +304,8 @@ ${urls
   .join('\n')}
 </urlset>`;
 
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('ETag', weakEtag(xml));
       res.header('Content-Type', 'application/xml; charset=utf-8').send(xml);
     } catch (error) {
       console.error('Failed to generate sitemap:', error);
@@ -182,13 +313,64 @@ ${urls
     }
   });
 
-  // Public bootstrap endpoint
+  // Public bootstrap endpoint (cached 60 s, coalesced, invalidated on admin writes)
   app.get('/api/public/bootstrap', async (_req: Request, res: Response) => {
     try {
-      const data = await getPublicBootstrapData();
-      res.json(data);
+      const snapshot = await getPublicBootstrapSnapshot();
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('ETag', snapshot.etag);
+      res.type('application/json; charset=utf-8').send(snapshot.json);
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'تعذر تحميل بيانات الموقع.' });
+    }
+  });
+
+  app.get('/api/public/books', async (req: Request, res: Response) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!query) return res.status(400).json({ error: 'أدخل نص البحث.' });
+
+    try {
+      const [{ books }, descriptions] = await Promise.all([
+        getCachedPublicBootstrapData(),
+        getPublicBookSearchDescriptions(),
+      ]);
+      const byId = new Map(descriptions.map(({ id, description }) => [id, description]));
+      const bookIds = books
+        .filter((book) => byId.has(book.id) && matchesArabicSearch(query, [
+          book.title,
+          book.subtitle,
+          book.shortDescription,
+          byId.get(book.id),
+          book.keywords,
+          book.publisher,
+          book.publicationYear,
+          ...book.categories.map((category) => category.name),
+          ...book.seriesLinks.map((series) => series.seriesTitle),
+        ]))
+        .map((book) => book.id);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ bookIds });
+    } catch (error) {
+      console.error('Failed to search public books:', error);
+      res.status(500).json({ error: 'تعذر البحث في الكتب.' });
+    }
+  });
+
+  // Public book detail: full description on demand (the bootstrap omits it).
+  app.get('/api/public/books/:slug', async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || '').trim();
+      if (!slug) {
+        return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
+      }
+      const book = await getPublicBookBySlug(slug);
+      if (!book) {
+        return res.status(404).json({ error: 'الكتاب غير موجود أو غير متاح للعرض.' });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ book });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'تعذر تحميل تفاصيل الكتاب.' });
     }
   });
 
@@ -278,114 +460,74 @@ ${urls
     }
   });
 
-  // Helper to check optional admin token on PDF endpoints (so admins can preview drafts)
-  async function isCallerAdmin(req: Request): Promise<boolean> {
-    try {
-      const authHeader = req.headers.authorization || (req.query.token ? `Bearer ${req.query.token}` : '');
-      if (!authHeader || !String(authHeader).startsWith('Bearer ')) return false;
-      const token = String(authHeader).split('Bearer ')[1];
-      const decoded = await adminAuth.verifyIdToken(token);
-      const dbUser = await syncAuthenticatedUser(decoded);
-      return dbUser.isActive && ['super_admin', 'admin', 'editor'].includes(dbUser.role);
-    } catch {
-      return false;
+  app.post(
+    '/api/admin/books/:id/pdf-ticket',
+    requireAuth,
+    requireRoles(['super_admin', 'admin', 'editor']),
+    async (req: Request, res: Response, next) => {
+      try {
+        const bookId = Number(req.params.id);
+        if (!Number.isSafeInteger(bookId) || bookId < 1 || bookId > 2147483647) {
+          return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
+        }
+        const book = await getBookById(bookId);
+        if (!book?.pdfFileId || book.deletedAt) {
+          return res.status(404).json({ error: 'لا يوجد ملف PDF متاح لهذا الكتاب.' });
+        }
+        res.json({ ticket: createPdfPreviewTicket(bookId) });
+      } catch (error) {
+        next(error);
+      }
     }
+  );
+
+  function sendBookPdf(disposition: 'inline' | 'attachment') {
+    return async (req: Request, res: Response, next: express.NextFunction) => {
+      try {
+        res.setHeader('Cache-Control', 'private, no-store, no-transform');
+        const bookId = Number(req.params.id);
+        if (!Number.isSafeInteger(bookId) || bookId < 1 || bookId > 2147483647) {
+          return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
+        }
+        const book = await getBookById(bookId);
+        if (!book || book.deletedAt) {
+          return res.status(404).json({ error: 'الكتاب غير موجود.' });
+        }
+
+        const reading = disposition === 'inline';
+        const hasPreviewTicket = reading && isValidPdfPreviewTicket(bookId, req.query.preview);
+        if (!hasPreviewTicket && (book.status !== 'published' || !(reading ? book.allowReading : book.allowDownload))) {
+          return res.status(403).json({ error: 'ملف الكتاب غير متاح لهذا الإجراء.' });
+        }
+        const file = book.pdfFileId && await getBookFileById(book.pdfFileId);
+        if (!file || file.fileType !== 'pdf') {
+          return res.status(404).json({ error: 'لا يوجد ملف PDF متاح لهذا الكتاب.' });
+        }
+
+        const safeTitle = book.title.replace(/[^\p{L}\p{N}\s_-]/gu, '').trim() || 'كتاب-جهاد-حجاج';
+        res.sendFile(path.join(PDFS_DIR, path.basename(file.storageKey)), {
+          acceptRanges: true,
+          cacheControl: false,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `${disposition}; filename="book-${book.id}.pdf"; filename*=UTF-8''${encodeURIComponent(safeTitle)}.pdf`,
+          },
+        }, (error) => {
+          if (!error) return;
+          if (!res.headersSent && (error as Error & { status?: number }).status === 404) {
+            res.removeHeader('Content-Disposition');
+            return void res.status(404).json({ error: 'ملف الـ PDF غير متوفر في وحدة التخزين.' });
+          }
+          next(error);
+        });
+      } catch (error) {
+        next(error);
+      }
+    };
   }
 
-  // Protected PDF Reader Stream Route
-  app.get('/api/books/:id/read-pdf', async (req: Request, res: Response) => {
-    try {
-      const bookId = Number(req.params.id);
-      if (!bookId) return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
-
-      const book = await getBookById(bookId);
-      if (!book || book.deletedAt) {
-        return res.status(404).json({ error: 'الكتاب غير موجود.' });
-      }
-
-      const adminPreview = await isCallerAdmin(req);
-      if (!adminPreview) {
-        if (book.status !== 'published') {
-          return res.status(403).json({ error: 'هذا الكتاب غير منشور للجمهور حالياً.' });
-        }
-        if (!book.allowReading) {
-          return res.status(403).json({ error: 'القراءة الإلكترونية المباشرة غير مفعّلة لهذا الكتاب.' });
-        }
-      }
-
-      if (!book.pdfFileId) {
-        return res.status(404).json({ error: 'لم يتم رفع ملف PDF لهذا الكتاب بعد.' });
-      }
-
-      const fileRecord = await getBookFileById(book.pdfFileId);
-      if (!fileRecord) {
-        return res.status(404).json({ error: 'سجل ملف الـ PDF غير موجود.' });
-      }
-
-      const filePath = path.join(PDFS_DIR, path.basename(fileRecord.storageKey));
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: 'ملف الـ PDF غير متوفر في وحدة التخزين.' });
-      }
-
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'inline');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.sendFile(filePath);
-    } catch (error: any) {
-      console.error('Error streaming PDF for reading:', error);
-      res.status(500).json({ error: 'تعذر فتح ملف الـ PDF للقراءة.' });
-    }
-  });
-
-  // Protected PDF Download Route
-  app.get('/api/books/:id/download-pdf', async (req: Request, res: Response) => {
-    try {
-      const bookId = Number(req.params.id);
-      if (!bookId) return res.status(400).json({ error: 'معرف الكتاب غير صالح.' });
-
-      const book = await getBookById(bookId);
-      if (!book || book.deletedAt) {
-        return res.status(404).json({ error: 'الكتاب غير موجود.' });
-      }
-
-      const adminPreview = await isCallerAdmin(req);
-      if (!adminPreview) {
-        if (book.status !== 'published') {
-          return res.status(403).json({ error: 'هذا الكتاب غير منشور للجمهور.' });
-        }
-        if (!book.allowDownload) {
-          return res.status(403).json({ error: 'تحميل النسخة الرقمية غير متاح لهذا الكتاب.' });
-        }
-      }
-
-      if (!book.pdfFileId) {
-        return res.status(404).json({ error: 'لا يوجد ملف PDF مرفق لهذا الكتاب.' });
-      }
-
-      const fileRecord = await getBookFileById(book.pdfFileId);
-      if (!fileRecord) {
-        return res.status(404).json({ error: 'ملف الكتاب غير موجود.' });
-      }
-
-      const filePath = path.join(PDFS_DIR, path.basename(fileRecord.storageKey));
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: 'ملف الـ PDF غير موجود على الخادم.' });
-      }
-
-      const safeTitle = book.title.replace(/[^\p{L}\p{N}\s_-]/gu, '').trim() || 'كتاب-جهاد-حجاج';
-      const encodedName = encodeURIComponent(`${safeTitle} - الكاتب جهاد حجاج.pdf`);
-
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="book-${book.id}.pdf"; filename*=UTF-8''${encodedName}`
-      );
-      res.sendFile(filePath);
-    } catch (error: any) {
-      console.error('Error downloading PDF:', error);
-      res.status(500).json({ error: 'تعذر تحميل ملف الـ PDF.' });
-    }
-  });
+  app.get('/api/books/:id/read-pdf', sendBookPdf('inline'));
+  app.get('/api/books/:id/download-pdf', sendBookPdf('attachment'));
 
   // Authenticated User Profile & Role Verification
   app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -397,10 +539,10 @@ ${urls
     '/api/admin/overview',
     requireAuth,
     requireRoles(['super_admin', 'admin', 'editor']),
-    async (_req: AuthRequest, res: Response) => {
+    async (req: AuthRequest, res: Response) => {
       try {
         const [cmsData, analytics30d] = await Promise.all([
-          getAdminCompleteData(),
+          getAdminCompleteData(req.dbUser!.role),
           getAnalyticsReport({ period: '30d' }),
         ]);
         res.json({ ...cmsData, analytics30d });
@@ -428,6 +570,14 @@ ${urls
 
         try {
           const uploadType = (req.body.uploadType || 'cover') as 'pdf' | 'cover' | 'archive';
+          const knownType = ['pdf', 'cover', 'archive'].includes(uploadType);
+          const expectedPdf = uploadType === 'pdf';
+          const declaredPdf = req.file.mimetype === 'application/pdf';
+          if (!knownType || expectedPdf !== declaredPdf || !await matchesUploadSignature(req.file)) {
+            await fs.promises.rm(req.file.path, { force: true });
+            return res.status(400).json({ error: 'محتوى الملف أو نوعه غير متوافق مع نوع الرفع.' });
+          }
+
           const bookId = req.body.bookId ? Number(req.body.bookId) : null;
 
           const fileRecord = await recordUploadedFile({
@@ -452,7 +602,9 @@ ${urls
             publicUrl,
           });
         } catch (error: any) {
-          res.status(500).json({ error: error.message || 'تعذر حفظ بيانات الملف.' });
+          await fs.promises.rm(req.file.path, { force: true }).catch(() => undefined);
+          console.error('Failed to record uploaded file:', error);
+          res.status(500).json({ error: 'تعذر حفظ بيانات الملف.' });
         }
       });
     }
@@ -884,6 +1036,15 @@ ${urls
     }
   );
 
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'المسار غير موجود.' }));
+  app.use((error: { status?: number }, _req: Request, res: Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(error);
+    const status = error.status && error.status >= 400 && error.status < 500 ? error.status : 500;
+    if (status === 500) console.error('Request failed:', error);
+    res.removeHeader('Content-Disposition');
+    res.status(status).json({ error: status === 416 ? 'نطاق الملف غير متاح.' : 'تعذر تنفيذ الطلب.' });
+  });
+
   // Vite middleware for development or static serving in production
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -891,7 +1052,7 @@ ${urls
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (process.env.SERVE_FRONTEND === 'true') {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
@@ -899,7 +1060,7 @@ ${urls
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }

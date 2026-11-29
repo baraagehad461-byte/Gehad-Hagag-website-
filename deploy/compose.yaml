@@ -1,0 +1,40 @@
+services:
+  backend:
+    image: ${GEHAD_BACKEND_IMAGE:-gehad-backend:local}
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    mem_limit: 1536m
+    cpus: 2
+    environment:
+      NODE_ENV: production
+      PORT: ${API_HOST_PORT:-18140}
+      HOST: 127.0.0.1
+      UPLOAD_ROOT: /var/lib/gehad/uploads
+      POSTGRES_USER: postgres
+      POSTGRES_DB: gehad
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=peer
+      SQL_PASSWORD: ${SQL_PASSWORD:?set SQL_PASSWORD}
+      APP_URL: ${APP_URL:?set APP_URL}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?set FIREBASE_PROJECT_ID}
+      INITIAL_SUPER_ADMIN_EMAIL: ${INITIAL_SUPER_ADMIN_EMAIL:?set INITIAL_SUPER_ADMIN_EMAIL}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - uploads:/var/lib/gehad/uploads
+    healthcheck:
+      test: ["CMD", "bun", "-e", "if (!(await fetch('http://127.0.0.1:' + process.env.PORT + '/healthz')).ok) process.exit(1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres:
+  uploads:

@@ -2,6 +2,7 @@ import React from 'react';
 
 interface BrandLogoProps {
   variant?: 'inline' | 'stacked';
+  href?: string;
   onClick?: () => void;
   className?: string;
   light?: boolean;
@@ -17,6 +18,7 @@ interface BrandLogoProps {
  */
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   variant = 'inline',
+  href,
   onClick,
   className = '',
   light = false,
@@ -28,14 +30,19 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
     ? 'text-[#F5F0E6]'
     : 'text-[#262724] dark:text-[#F2EFE9]';
 
+  const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!onClick) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    onClick();
+  };
+
   if (variant === 'stacked') {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        aria-label="الكاتب جهاد حجاج — الصفحة الرئيسية"
-        className={`group inline-flex flex-col items-start text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B2945D] rounded-sm ${className}`}
-      >
+    const stackedClass = `group inline-flex flex-col items-start text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B2945D] rounded-sm ${className}`;
+    const content = (
+      <>
         <span
           className={`text-xs sm:text-sm font-medium tracking-normal whitespace-nowrap shrink-0 leading-tight ${titleColor}`}
         >
@@ -46,17 +53,37 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         >
           جهاد{'\u00A0'}حجاج
         </span>
+      </>
+    );
+
+    if (href) {
+      return (
+        <a
+          href={href}
+          onClick={handleAnchorClick}
+          aria-label="الكاتب جهاد حجاج — الصفحة الرئيسية"
+          className={stackedClass}
+        >
+          {content}
+        </a>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label="الكاتب جهاد حجاج — الصفحة الرئيسية"
+        className={stackedClass}
+      >
+        {content}
       </button>
     );
   }
 
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label="الكاتب جهاد حجاج — الصفحة الرئيسية"
-      className={`group inline-flex items-baseline gap-1.5 text-right whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B2945D] rounded-sm ${className}`}
-    >
+  const inlineClass = `group inline-flex items-baseline gap-1.5 text-right whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B2945D] rounded-sm ${className}`;
+  const inlineContent = (
+    <>
       <span className={`font-editorial text-lg sm:text-xl font-normal whitespace-nowrap shrink-0 ${titleColor}`}>
         الكاتب
       </span>
@@ -65,6 +92,30 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       >
         جهاد{'\u00A0'}حجاج
       </span>
+    </>
+  );
+
+  if (href) {
+    return (
+      <a
+        href={href}
+        onClick={handleAnchorClick}
+        aria-label="الكاتب جهاد حجاج — الصفحة الرئيسية"
+        className={inlineClass}
+      >
+        {inlineContent}
+      </a>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label="الكاتب جهاد حجاج — الصفحة الرئيسية"
+      className={inlineClass}
+    >
+      {inlineContent}
     </button>
   );
 };

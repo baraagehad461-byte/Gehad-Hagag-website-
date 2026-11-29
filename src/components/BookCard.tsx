@@ -1,6 +1,8 @@
+import { assetUrl } from '../lib/backend.ts';
 import React, { useState } from 'react';
 import { BookOpen, Download } from 'lucide-react';
 import { BookItem } from '../types/cms.ts';
+import { AppLink } from './AppLink.tsx';
 
 interface BookCardProps {
   book: BookItem;
@@ -23,24 +25,21 @@ export const BookCard: React.FC<BookCardProps> = ({
   if (book.publicationYear) metadataParts.push(`إصدار ${book.publicationYear}`);
   if (book.pageCount) metadataParts.push(`${book.pageCount} صفحة`);
 
+  const bookRoute = { page: 'book_detail' as const, slug: book.slug };
+  const handleBookNavigate = () => onSelectBook(book.slug);
+
   return (
     <article className="group flex flex-col bg-[#FAF7F0] dark:bg-[#1E211E] border border-[#DDD5C4] dark:border-[#323732] rounded-sm overflow-hidden transition-transform duration-150 hover:-translate-y-0.5">
       {/* 3:4 Book Cover Frame with Resilient Editorial Fallback */}
-      <div
-        onClick={() => onSelectBook(book.slug)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelectBook(book.slug);
-          }
-        }}
-        className="relative aspect-[3/4] w-full bg-[#193D33] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B2945D]"
+      <AppLink
+        route={bookRoute}
+        onNavigate={handleBookNavigate}
+        aria-label={`عرض تفاصيل كتاب ${book.title}`}
+        className="block relative aspect-[3/4] w-full bg-[#193D33] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B2945D]"
       >
         {book.coverUrl && !imgError ? (
           <img
-            src={book.coverUrl}
+            src={assetUrl(book.coverUrl)}
             alt={`غلاف كتاب ${book.title} — الكاتب جهاد حجاج`}
             loading="lazy"
             referrerPolicy="no-referrer"
@@ -70,7 +69,7 @@ export const BookCard: React.FC<BookCardProps> = ({
             </div>
           </div>
         )}
-      </div>
+      </AppLink>
 
       {/* Content Zone */}
       <div className="p-5 flex-1 flex flex-col justify-between">
@@ -88,13 +87,13 @@ export const BookCard: React.FC<BookCardProps> = ({
           )}
 
           <h3 className="font-editorial text-xl font-bold text-[#262724] dark:text-[#F2EFE9] leading-snug">
-            <button
-              type="button"
-              onClick={() => onSelectBook(book.slug)}
+            <AppLink
+              route={bookRoute}
+              onNavigate={handleBookNavigate}
               className="text-right hover:text-[#193D33] dark:hover:text-[#C8AA72] transition-colors focus:outline-none focus-visible:underline"
             >
               {book.title}
-            </button>
+            </AppLink>
           </h3>
 
           {book.subtitle && (
@@ -112,13 +111,13 @@ export const BookCard: React.FC<BookCardProps> = ({
 
         {/* Action Row */}
         <div className="pt-4 mt-4 border-t border-[#DDD5C4]/70 dark:border-[#323732] flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => onSelectBook(book.slug)}
+          <AppLink
+            route={bookRoute}
+            onNavigate={handleBookNavigate}
             className="text-xs font-medium text-[#193D33] dark:text-[#C8AA72] hover:underline whitespace-nowrap shrink-0 py-1"
           >
             تفاصيل الكتاب
-          </button>
+          </AppLink>
 
           <div className="flex items-center gap-2 shrink-0">
             {book.allowReading && book.pdfFileId && onReadBook && (

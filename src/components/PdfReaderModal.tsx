@@ -12,12 +12,8 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import * as pdfjsLib from 'pdfjs-dist';
 import { BookItem } from '../types/cms.ts';
 import { matchesArabicSearch } from '../lib/arabic-utils.ts';
-
-// Configure PDF.js worker using CDN matching installed version or inline fallback
-pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
 
 interface PdfReaderModalProps {
   book: BookItem;
@@ -79,6 +75,9 @@ export const PdfReaderModal: React.FC<PdfReaderModalProps> = ({
         if (isCancelled) return;
 
         try {
+          const pdfjsLib = await import('pdfjs-dist');
+          if (isCancelled) return;
+          pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
           const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
           const loadedPdf = await loadingTask.promise;
           if (isCancelled) return;
@@ -466,3 +465,5 @@ export const PdfReaderModal: React.FC<PdfReaderModalProps> = ({
     </div>
   );
 };
+
+export default PdfReaderModal;

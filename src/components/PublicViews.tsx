@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import { assetUrl, backendFetch } from '../lib/backend.ts';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Download,
@@ -7,7 +8,6 @@ import {
   Moon,
   Search,
   Share2,
-  Shield,
   Sun,
   User,
   X,
@@ -18,6 +18,7 @@ import {
   MapPin,
   Phone,
   Check,
+  ChevronDown,
   ExternalLink,
   FileText,
   Loader2,
@@ -35,17 +36,17 @@ import {
 } from '../types/cms.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { BookCard } from './BookCard.tsx';
-import { matchesArabicSearch } from '../lib/arabic-utils.ts';
+import { AppLink } from './AppLink.tsx';
+import type { PublicRoute } from '../lib/routes.ts';
+import { buildFaqItems } from '../lib/faq.ts';
+import { formatBookHeading } from '../lib/seo.ts';
+import {
+  BIBLIOGRAPHY_ENTRIES,
+  BIBLIOGRAPHY_INTRO,
+  BIBLIOGRAPHY_METHOD,
+} from '../lib/bibliography.ts';
 
-export type PublicRoute =
-  | { page: 'home' }
-  | { page: 'books'; categorySlug?: string; search?: string }
-  | { page: 'book_detail'; slug: string }
-  | { page: 'series_list' }
-  | { page: 'series_detail'; slug: string }
-  | { page: 'about' }
-  | { page: 'archive' }
-  | { page: 'contact' };
+export type { PublicRoute };
 
 interface PublicLayoutProps {
   route: PublicRoute;
@@ -59,6 +60,9 @@ interface PublicLayoutProps {
   series: SeriesItem[];
   books: BookItem[];
   articles: ArticleItem[];
+  detailBook: BookItem | null;
+  detailLoading: boolean;
+  detailError: string | null;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   isAdminLoggedIn: boolean;
@@ -76,6 +80,9 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
   series,
   books,
   articles,
+  detailBook,
+  detailLoading,
+  detailError,
   darkMode,
   onToggleDarkMode,
   isAdminLoggedIn,
@@ -121,7 +128,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
     setNewsletterLoading(true);
     setNewsletterFeedback(null);
     try {
-      const res = await fetch('/api/public/newsletter/subscribe', {
+      const res = await backendFetch('/api/public/newsletter/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -206,6 +213,13 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
     }
   }, [authorProfile.achievementsJson]);
 
+  const faqItems = useMemo(() => {
+    const visibleCategoryNames = categories
+      .filter((c) => c.isVisible !== false && !c.isArchived)
+      .map((c) => c.name);
+    return buildFaqItems(visibleCategoryNames);
+  }, [categories]);
+
   const featuredBooks = useMemo(() => {
     const explicitFeatured = books
       .filter((b) => b.isFeatured)
@@ -218,6 +232,44 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
       .sort((a, b) => (b.publicationYear || 0) - (a.publicationYear || 0) || b.id - a.id)
       .slice(0, 8);
   }, [books]);
+
+  const activeSearch = route.page === 'books' ? searchQuery.trim() : '';
+  const [searchResult, setSearchResult] = useState<{
+    query: string;
+    ids: Set<number> | null;
+  } | null>(null);
+  const currentSearchResult = searchResult?.query === activeSearch ? searchResult : null;
+  const searchPending = Boolean(activeSearch && !currentSearchResult);
+  const searchFailed = currentSearchResult?.ids === null;
+
+  useEffect(() => {
+    if (!activeSearch) {
+      setSearchResult(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: activeSearch });
+        const response = await backendFetch(`/api/public/books?${params}`, { signal: controller.signal });
+        if (!response.ok) throw new Error('Book search failed');
+        const { bookIds } = (await response.json()) as { bookIds: number[] };
+        if (!controller.signal.aborted) {
+          setSearchResult({ query: activeSearch, ids: new Set(bookIds) });
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSearchResult({ query: activeSearch, ids: null });
+        }
+      }
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeSearch, books]);
 
   const filteredBooks = useMemo(() => {
     let list = [...books];
@@ -234,20 +286,8 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
       );
     }
 
-    if (searchQuery.trim()) {
-      list = list.filter((b) =>
-        matchesArabicSearch(searchQuery, [
-          b.title,
-          b.subtitle,
-          b.shortDescription,
-          b.fullDescription,
-          b.keywords,
-          b.publisher,
-          b.publicationYear,
-          ...(b.categories?.map((c) => c.name) || []),
-          ...(b.seriesLinks?.map((s) => s.seriesTitle) || []),
-        ])
-      );
+    if (activeSearch) {
+      list = list.filter((book) => currentSearchResult?.ids?.has(book.id));
     }
 
     list.sort((a, b) => {
@@ -273,7 +313,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
     });
 
     return list;
-  }, [books, selectedCategorySlug, selectedSeriesSlug, searchQuery, sortBy]);
+  }, [books, selectedCategorySlug, selectedSeriesSlug, activeSearch, currentSearchResult, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredBooks.length / BOOKS_PER_PAGE));
   const paginatedBooks = filteredBooks.slice(
@@ -298,6 +338,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
           {/* Zone 1: Single Brand Wordmark (keeping جهاد حجاج strictly together) */}
           <BrandLogo
             variant="inline"
+            href="/"
             onClick={() => onNavigate({ page: 'home' })}
           />
 
@@ -306,9 +347,9 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
             aria-label="التنقل الرئيسي"
             className="hidden md:flex items-center gap-7 text-sm font-medium text-[#5C5D57] dark:text-[#A6A8A0]"
           >
-            <button
-              type="button"
-              onClick={() => onNavigate({ page: 'home' })}
+            <AppLink
+              route={{ page: 'home' }}
+              onNavigate={onNavigate}
               className={`hover:text-[#193D33] dark:hover:text-[#C8AA72] transition-colors whitespace-nowrap shrink-0 py-1 ${
                 route.page === 'home'
                   ? 'text-[#193D33] dark:text-[#C8AA72] font-semibold border-b-2 border-[#193D33] dark:border-[#C8AA72]'
@@ -316,10 +357,10 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               }`}
             >
               الرئيسية
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate({ page: 'books' })}
+            </AppLink>
+            <AppLink
+              route={{ page: 'books' }}
+              onNavigate={onNavigate}
               className={`hover:text-[#193D33] dark:hover:text-[#C8AA72] transition-colors whitespace-nowrap shrink-0 py-1 ${
                 route.page === 'books' || route.page === 'book_detail'
                   ? 'text-[#193D33] dark:text-[#C8AA72] font-semibold border-b-2 border-[#193D33] dark:border-[#C8AA72]'
@@ -327,21 +368,21 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               }`}
             >
               المؤلفات
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate({ page: 'series_list' })}
+            </AppLink>
+            <AppLink
+              route={{ page: 'bibliography' }}
+              onNavigate={onNavigate}
               className={`hover:text-[#193D33] dark:hover:text-[#C8AA72] transition-colors whitespace-nowrap shrink-0 py-1 ${
-                route.page === 'series_list' || route.page === 'series_detail'
+                route.page === 'bibliography'
                   ? 'text-[#193D33] dark:text-[#C8AA72] font-semibold border-b-2 border-[#193D33] dark:border-[#C8AA72]'
                   : ''
               }`}
             >
-              السلاسل
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate({ page: 'about' })}
+              فهرس المؤلفات
+            </AppLink>
+            <AppLink
+              route={{ page: 'about' }}
+              onNavigate={onNavigate}
               className={`hover:text-[#193D33] dark:hover:text-[#C8AA72] transition-colors whitespace-nowrap shrink-0 py-1 ${
                 route.page === 'about'
                   ? 'text-[#193D33] dark:text-[#C8AA72] font-semibold border-b-2 border-[#193D33] dark:border-[#C8AA72]'
@@ -349,11 +390,11 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               }`}
             >
               عن الكاتب
-            </button>
+            </AppLink>
             {settings.archivePublicEnabled && (
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'archive' })}
+              <AppLink
+                route={{ page: 'archive' }}
+                onNavigate={onNavigate}
                 className={`hover:text-[#193D33] dark:hover:text-[#C8AA72] transition-colors whitespace-nowrap shrink-0 py-1 ${
                   route.page === 'archive'
                     ? 'text-[#193D33] dark:text-[#C8AA72] font-semibold border-b-2 border-[#193D33] dark:border-[#C8AA72]'
@@ -361,11 +402,11 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 }`}
               >
                 الأرشيف الصحفي
-              </button>
+              </AppLink>
             )}
-            <button
-              type="button"
-              onClick={() => onNavigate({ page: 'contact' })}
+            <AppLink
+              route={{ page: 'contact' }}
+              onNavigate={onNavigate}
               className={`hover:text-[#193D33] dark:hover:text-[#C8AA72] transition-colors whitespace-nowrap shrink-0 py-1 ${
                 route.page === 'contact'
                   ? 'text-[#193D33] dark:text-[#C8AA72] font-semibold border-b-2 border-[#193D33] dark:border-[#C8AA72]'
@@ -373,20 +414,18 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               }`}
             >
               تواصل معنا
-            </button>
+            </AppLink>
           </nav>
 
           {/* Zone 3: 1 Primary Action + Mobile Menu Trigger */}
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                isAdminLoggedIn ? onOpenAdmin() : onNavigate({ page: 'books' })
-              }
+            <AppLink
+              route={{ page: 'books' }}
+              onNavigate={onNavigate}
               className="px-4 py-2 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors whitespace-nowrap shrink-0"
             >
-              {isAdminLoggedIn ? 'لوحة التحكم' : 'تصفح المكتبة'}
-            </button>
+              تصفح المكتبة
+            </AppLink>
 
             <button
               type="button"
@@ -402,79 +441,65 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
         {/* Mobile Drawer Navigation */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-[#FAF7F0] dark:bg-[#1E211E] border-b border-[#DDD5C4] dark:border-[#323732] px-4 py-4 space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                onNavigate({ page: 'home' });
-                setMobileMenuOpen(false);
-              }}
+            <AppLink
+              route={{ page: 'home' }}
+              onNavigate={onNavigate}
+              onClick={() => setMobileMenuOpen(false)}
               className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
             >
               الرئيسية
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onNavigate({ page: 'books' });
-                setMobileMenuOpen(false);
-              }}
+            </AppLink>
+            <AppLink
+              route={{ page: 'books' }}
+              onNavigate={onNavigate}
+              onClick={() => setMobileMenuOpen(false)}
               className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
             >
               المؤلفات والمكتبة الرقمية
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onNavigate({ page: 'series_list' });
-                setMobileMenuOpen(false);
-              }}
+            </AppLink>
+            <AppLink
+              route={{ page: 'bibliography' }}
+              onNavigate={onNavigate}
+              onClick={() => setMobileMenuOpen(false)}
+              className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
+            >
+              فهرس المؤلفات الموثّق
+            </AppLink>
+            <AppLink
+              route={{ page: 'series_list' }}
+              onNavigate={onNavigate}
+              onClick={() => setMobileMenuOpen(false)}
               className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
             >
               سلاسل الكتب
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onNavigate({ page: 'about' });
-                setMobileMenuOpen(false);
-              }}
+            </AppLink>
+            <AppLink
+              route={{ page: 'about' }}
+              onNavigate={onNavigate}
+              onClick={() => setMobileMenuOpen(false)}
               className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
             >
               عن الكاتب جهاد{'\u00A0'}حجاج
-            </button>
+            </AppLink>
             {settings.archivePublicEnabled && (
-              <button
-                type="button"
-                onClick={() => {
-                  onNavigate({ page: 'archive' });
-                  setMobileMenuOpen(false);
-                }}
+              <AppLink
+                route={{ page: 'archive' }}
+                onNavigate={onNavigate}
+                onClick={() => setMobileMenuOpen(false)}
                 className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
               >
                 الأرشيف الصحفي
-              </button>
+              </AppLink>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                onNavigate({ page: 'contact' });
-                setMobileMenuOpen(false);
-              }}
+            <AppLink
+              route={{ page: 'contact' }}
+              onNavigate={onNavigate}
+              onClick={() => setMobileMenuOpen(false)}
               className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
             >
               تواصل معنا
-            </button>
-            <div className="pt-2 border-t border-[#DDD5C4] dark:border-[#323732] flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenAdmin();
-                  setMobileMenuOpen(false);
-                }}
-                className="text-xs font-medium text-[#193D33] dark:text-[#C8AA72] py-1"
-              >
-                لوحة الإدارة
-              </button>
+            </AppLink>
+            <div className="pt-2 border-t border-[#DDD5C4] dark:border-[#323732] flex items-center justify-end">
               <button
                 type="button"
                 onClick={onToggleDarkMode}
@@ -552,20 +577,20 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
 
                             {/* Hero CTAs */}
                             <div className="mt-8 flex flex-wrap items-center gap-4">
-                              <button
-                                type="button"
-                                onClick={() => onNavigate({ page: 'books' })}
+                              <AppLink
+                                route={{ page: 'books' }}
+                                onNavigate={onNavigate}
                                 className="px-6 py-3 text-sm font-semibold bg-[#F5F0E6] text-[#193D33] hover:bg-[#EFE9DC] rounded-sm transition-colors whitespace-nowrap shrink-0"
                               >
                                 {settings.heroPrimaryCta || 'استكشف المؤلفات'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onNavigate({ page: 'about' })}
+                              </AppLink>
+                              <AppLink
+                                route={{ page: 'about' }}
+                                onNavigate={onNavigate}
                                 className="px-6 py-3 text-sm font-medium border border-[#D4BE94]/60 text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors whitespace-nowrap shrink-0"
                               >
                                 {settings.heroSecondaryCta || 'عن الكاتب'}
-                              </button>
+                              </AppLink>
                             </div>
                           </div>
 
@@ -575,7 +600,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                               {portraitSource ? (
                                 <div className="relative flex-1 min-h-[300px] overflow-hidden rounded-sm border border-[#B2945D]/30">
                                   <img
-                                    src={portraitSource}
+                                    src={assetUrl(portraitSource)}
                                     alt="الكاتب جهاد حجاج"
                                     referrerPolicy="no-referrer"
                                     className="w-full h-full object-cover"
@@ -630,14 +655,14 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                               مؤلفات مختارة
                             </h2>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onNavigate({ page: 'books' })}
+                          <AppLink
+                            route={{ page: 'books' }}
+                            onNavigate={onNavigate}
                             className="inline-flex items-center gap-1.5 text-sm font-medium text-[#193D33] dark:text-[#C8AA72] hover:underline whitespace-nowrap shrink-0"
                           >
                             <span>عرض جميع المؤلفات</span>
                             <ArrowLeft className="w-4 h-4" />
-                          </button>
+                          </AppLink>
                         </div>
 
                         {featuredBooks.length > 0 ? (
@@ -658,18 +683,11 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                           <div className="bg-[#FAF7F0] dark:bg-[#1E211E] border border-[#DDD5C4] dark:border-[#323732] rounded-sm p-8 sm:p-12 text-center max-w-2xl mx-auto">
                             <Library className="w-10 h-10 text-[#193D33] dark:text-[#C8AA72] mx-auto mb-3 stroke-[1.5]" />
                             <h3 className="font-editorial text-2xl font-bold mb-2">
-                              المكتبة الرقمية جاهزة لإضافة المؤلفات
+                              المكتبة الرقمية قيد التجهيز
                             </h3>
                             <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed mb-6">
-                              تم تهيئة قاعدة البيانات الرسمية لـ الكاتب جهاد{'\u00A0'}حجاج بدون أي كتب تجريبية وهمية. يمكنك الآن الدخول إلى لوحة التحكم وإضافة المؤلفات ورفع ملفات الـ PDF والأغلفة.
+                              سيتم نشر مؤلفات الكاتب جهاد{'\u00A0'}حجاج هنا قريبًا، تابعونا.
                             </p>
-                            <button
-                              type="button"
-                              onClick={onOpenAdmin}
-                              className="px-5 py-2.5 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors"
-                            >
-                              الانتقال إلى لوحة التحكم لإضافة أول كتاب
-                            </button>
                           </div>
                         )}
                       </div>
@@ -693,14 +711,14 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                               أحدث المؤلفات المنشورة
                             </h2>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onNavigate({ page: 'books' })}
+                          <AppLink
+                            route={{ page: 'books' }}
+                            onNavigate={onNavigate}
                             className="inline-flex items-center gap-1.5 text-sm font-medium text-[#193D33] dark:text-[#C8AA72] hover:underline whitespace-nowrap shrink-0"
                           >
                             <span>تصفح الفهرس الكامل</span>
                             <ArrowLeft className="w-4 h-4" />
-                          </button>
+                          </AppLink>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -739,12 +757,10 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                           {categories.map((cat) => (
-                            <button
+                            <AppLink
                               key={cat.id}
-                              type="button"
-                              onClick={() =>
-                                onNavigate({ page: 'books', categorySlug: cat.slug })
-                              }
+                              route={{ page: 'books', categorySlug: cat.slug }}
+                              onNavigate={onNavigate}
                               className="group text-right p-6 bg-[#FAF7F0] dark:bg-[#1E211E] border border-[#DDD5C4] dark:border-[#323732] hover:border-[#193D33] dark:hover:border-[#C8AA72] rounded-sm transition-colors flex flex-col justify-between"
                             >
                               <div>
@@ -766,7 +782,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                                 <span>استعراض مؤلفات القسم</span>
                                 <ArrowLeft className="w-3.5 h-3.5" />
                               </div>
-                            </button>
+                            </AppLink>
                           ))}
                         </div>
                       </div>
@@ -790,14 +806,14 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                               السلاسل والموسوعات
                             </h2>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onNavigate({ page: 'series_list' })}
+                          <AppLink
+                            route={{ page: 'series_list' }}
+                            onNavigate={onNavigate}
                             className="inline-flex items-center gap-1.5 text-sm font-medium text-[#193D33] dark:text-[#C8AA72] hover:underline whitespace-nowrap shrink-0"
                           >
                             <span>جميع السلاسل</span>
                             <ArrowLeft className="w-4 h-4" />
-                          </button>
+                          </AppLink>
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -820,16 +836,14 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                                 )}
                               </div>
                               <div className="pt-4 border-t border-[#DDD5C4] dark:border-[#323732] flex justify-end">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onNavigate({ page: 'series_detail', slug: s.slug })
-                                  }
+                                <AppLink
+                                  route={{ page: 'series_detail', slug: s.slug }}
+                                  onNavigate={onNavigate}
                                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#193D33] dark:text-[#C8AA72] hover:underline"
                                 >
                                   <span>تصفح أجزاء السلسلة</span>
                                   <ArrowLeft className="w-3.5 h-3.5" />
-                                </button>
+                                </AppLink>
                               </div>
                             </div>
                           ))}
@@ -856,14 +870,14 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                           <p className="text-base sm:text-lg text-[#262724] dark:text-[#F2EFE9] leading-relaxed mb-6 max-w-3xl">
                             {authorProfile.shortBio}
                           </p>
-                          <button
-                            type="button"
-                            onClick={() => onNavigate({ page: 'about' })}
+                          <AppLink
+                            route={{ page: 'about' }}
+                            onNavigate={onNavigate}
                             className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors"
                           >
                             <span>قراءة السيرة الذاتية الكاملة</span>
                             <ArrowLeft className="w-4 h-4" />
-                          </button>
+                          </AppLink>
                         </div>
                       </div>
                     </section>
@@ -876,7 +890,13 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
         )}
 
         {/* ==================== 2. DIGITAL LIBRARY (/books) ==================== */}
-        {route.page === 'books' && (
+        {route.page === 'books' && (() => {
+          const activeCategory =
+            selectedCategorySlug !== 'all'
+              ? categories.find((c) => c.slug === selectedCategorySlug) || null
+              : null;
+
+          return (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
             {/* Page Header */}
             <div className="mb-8 pb-6 border-b border-[#DDD5C4] dark:border-[#323732]">
@@ -884,11 +904,18 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 المكتبة الرقمية الشاملة
               </p>
               <h1 className="font-editorial text-3xl sm:text-4xl font-bold">
-                مؤلفات الكاتب{' '}
-                <span className="whitespace-nowrap">جهاد{'\u00A0'}حجاج</span>
+                {activeCategory ? (
+                  activeCategory.name
+                ) : (
+                  <>
+                    مؤلفات الكاتب{' '}
+                    <span className="whitespace-nowrap">جهاد{'\u00A0'}حجاج</span>
+                  </>
+                )}
               </h1>
               <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mt-2 max-w-2xl">
-                تصفح جميع الكتب والمؤلفات المنشورة، أو ابحث بالعنوان أو الكلمات المفتاحية مع إمكانية القراءة المباشرة والتحميل.
+                {activeCategory?.description ||
+                  'تصفح جميع الكتب والمؤلفات المنشورة، أو ابحث بالعنوان أو الكلمات المفتاحية مع إمكانية القراءة المباشرة والتحميل.'}
               </p>
             </div>
 
@@ -981,10 +1008,11 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 </div>
               </div>
 
-              {/* Interactive Category Filter Buttons */}
+              {/* Interactive Category Filter Links */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1">
-                <button
-                  type="button"
+                <AppLink
+                  route={{ page: 'books' }}
+                  onNavigate={onNavigate}
                   onClick={() => {
                     setSelectedCategorySlug('all');
                     setCurrentPage(1);
@@ -996,11 +1024,12 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   }`}
                 >
                   الكل
-                </button>
+                </AppLink>
                 {categories.map((c) => (
-                  <button
+                  <AppLink
                     key={c.id}
-                    type="button"
+                    route={{ page: 'books', categorySlug: c.slug }}
+                    onNavigate={onNavigate}
                     onClick={() => {
                       setSelectedCategorySlug(c.slug);
                       setCurrentPage(1);
@@ -1012,14 +1041,18 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                     }`}
                   >
                     {c.name}
-                  </button>
+                  </AppLink>
                 ))}
               </div>
             </div>
 
             {/* Results Summary */}
             <div className="flex items-center justify-between text-xs text-[#5C5D57] dark:text-[#A6A8A0] mb-6 tabular-nums">
-              <span>إجمالي النتائج المطابقة: {filteredBooks.length} كتاب</span>
+              <span role="status">
+                {searchPending ? 'جاري البحث في الكتب…'
+                  : searchFailed ? 'تعذر البحث في الكتب. جرّب تاني.'
+                  : `إجمالي النتائج المطابقة: ${filteredBooks.length} كتاب`}
+              </span>
               {(searchQuery || selectedCategorySlug !== 'all' || selectedSeriesSlug !== 'all') && (
                 <button
                   type="button"
@@ -1037,7 +1070,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
             </div>
 
             {/* Books Grid or Empty State */}
-            {paginatedBooks.length > 0 ? (
+            {searchPending || searchFailed ? null : paginatedBooks.length > 0 ? (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                   {paginatedBooks.map((book) => (
@@ -1088,18 +1121,10 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 </h2>
                 <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6 leading-relaxed">
                   {books.length === 0
-                    ? 'المكتبة الرقمية جاهزة لاستقبال المؤلفات الحقيقية من خلال لوحة التحكم الخاصة بـ الكاتب جهاد حجاج.'
+                    ? 'سيتم نشر مؤلفات الكاتب جهاد حجاج هنا قريبًا، تابعونا.'
                     : 'جرّب البحث بكلمات أخرى أو استعراض جميع الأقسام المتاحة.'}
                 </p>
-                {books.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={onOpenAdmin}
-                    className="px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
-                  >
-                    الدخول إلى لوحة التحكم لإضافة الكتب
-                  </button>
-                ) : (
+                {books.length === 0 ? null : (
                   <button
                     type="button"
                     onClick={() => {
@@ -1115,12 +1140,48 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* ==================== 3. INDIVIDUAL BOOK PAGE (/book/:slug) ==================== */}
         {route.page === 'book_detail' && (() => {
-          const book = books.find((b) => b.slug === route.slug);
+          const listedBook = books.find((b) => b.slug === route.slug);
+          const book =
+            detailBook && detailBook.slug === route.slug ? detailBook : listedBook;
+
+          // The detail API is authoritative: a 404 means the book is no longer
+          // published or was deleted after the (cached) listing was produced.
+          if (detailError === 'not_found') {
+            return (
+              <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+                <h1 className="font-editorial text-3xl font-bold mb-3">
+                  الكتاب المطلوب غير متوفر
+                </h1>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6">
+                  قد يكون الرابط قد تغيّر أو أن الكتاب لم يعد منشوراً حالياً.
+                </p>
+                <AppLink
+                  route={{ page: 'books' }}
+                  onNavigate={onNavigate}
+                  className="inline-block px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
+                >
+                  العودة إلى المكتبة الرقمية
+                </AppLink>
+              </div>
+            );
+          }
+
           if (!book) {
+            if (detailLoading) {
+              return (
+                <div className="max-w-3xl mx-auto px-4 py-24 flex flex-col items-center justify-center text-center">
+                  <Loader2 className="w-7 h-7 animate-spin text-[#193D33] dark:text-[#C8AA72] mb-3" />
+                  <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0]">
+                    جاري تحميل تفاصيل الكتاب...
+                  </p>
+                </div>
+              );
+            }
             return (
               <div className="max-w-3xl mx-auto px-4 py-20 text-center">
                 <h1 className="font-editorial text-3xl font-bold mb-3">
@@ -1129,13 +1190,13 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6">
                   قد يكون الرابط قد تغيّر أو أن الكتاب غير منشور حالياً.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'books' })}
-                  className="px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
+                <AppLink
+                  route={{ page: 'books' }}
+                  onNavigate={onNavigate}
+                  className="inline-block px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
                 >
                   العودة إلى المكتبة الرقمية
-                </button>
+                </AppLink>
               </div>
             );
           }
@@ -1160,21 +1221,21 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 aria-label="مسار الصفحة"
                 className="flex items-center gap-2 text-xs text-[#5C5D57] dark:text-[#A6A8A0] mb-8"
               >
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'home' })}
+                <AppLink
+                  route={{ page: 'home' }}
+                  onNavigate={onNavigate}
                   className="hover:underline"
                 >
                   الرئيسية
-                </button>
+                </AppLink>
                 <span>/</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'books' })}
+                <AppLink
+                  route={{ page: 'books' }}
+                  onNavigate={onNavigate}
                   className="hover:underline"
                 >
                   المؤلفات
-                </button>
+                </AppLink>
                 <span>/</span>
                 <span className="text-[#262724] dark:text-[#F2EFE9] font-medium truncate max-w-xs">
                   {book.title}
@@ -1188,7 +1249,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                     <div className="aspect-[3/4] max-w-sm mx-auto bg-[#193D33] border border-[#DDD5C4] dark:border-[#323732] rounded-sm overflow-hidden">
                       {book.coverUrl ? (
                         <img
-                          src={book.coverUrl}
+                          src={assetUrl(book.coverUrl)}
                           alt={`غلاف كتاب ${book.title} — الكاتب جهاد حجاج`}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
@@ -1230,7 +1291,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                       </div>
 
                       <h1 className="font-editorial text-3xl sm:text-4xl lg:text-5xl font-bold text-[#262724] dark:text-[#F2EFE9] leading-tight">
-                        {book.title}
+                        {formatBookHeading(book.title)}
                       </h1>
 
                       {book.subtitle && (
@@ -1247,15 +1308,13 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                             {book.categories.map((c, idx) => (
                               <React.Fragment key={c.id}>
                                 {idx > 0 && ' ، '}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onNavigate({ page: 'books', categorySlug: c.slug })
-                                  }
+                                <AppLink
+                                  route={{ page: 'books', categorySlug: c.slug }}
+                                  onNavigate={onNavigate}
                                   className="text-[#193D33] dark:text-[#C8AA72] hover:underline font-medium"
                                 >
                                   {c.name}
-                                </button>
+                                </AppLink>
                               </React.Fragment>
                             ))}
                           </span>
@@ -1269,18 +1328,16 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                               {book.seriesLinks.map((s, idx) => (
                                 <React.Fragment key={s.seriesId}>
                                   {idx > 0 && ' ، '}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onNavigate({
-                                        page: 'series_detail',
-                                        slug: s.seriesSlug || '',
-                                      })
-                                    }
+                                  <AppLink
+                                    route={{
+                                      page: 'series_detail',
+                                      slug: s.seriesSlug || '',
+                                    }}
+                                    onNavigate={onNavigate}
                                     className="text-[#193D33] dark:text-[#C8AA72] hover:underline font-medium"
                                   >
                                     {s.seriesTitle} (الجزء {s.volumeNumber})
-                                  </button>
+                                  </AppLink>
                                 </React.Fragment>
                               ))}
                             </span>
@@ -1344,9 +1401,29 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                         </p>
                       )}
 
-                      {book.fullDescription && (
+                      {book.fullDescription ? (
                         <div className="prose prose-stone max-w-2xl text-sm sm:text-base text-[#5C5D57] dark:text-[#A6A8A0] leading-loose whitespace-pre-line">
                           {book.fullDescription}
+                        </div>
+                      ) : detailLoading ? (
+                        <div className="flex items-center gap-2 text-xs text-[#5C5D57] dark:text-[#A6A8A0]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>جاري تحميل الوصف الكامل...</span>
+                        </div>
+                      ) : (
+                        <div className="rounded-sm border border-[#DDD5C4] dark:border-[#323732] px-4 py-3 text-xs text-[#5C5D57] dark:text-[#A6A8A0] flex flex-wrap items-center gap-3">
+                          <span>{detailError || 'لم يتم إدراج وصف تفصيلي لهذا الكتاب.'}</span>
+                          {detailError && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate({ page: 'book_detail', slug: route.slug })
+                              }
+                              className="font-semibold text-[#193D33] dark:text-[#C8AA72] hover:underline"
+                            >
+                              إعادة المحاولة
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1421,6 +1498,134 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
         })()}
 
         {/* ==================== 4. SERIES LIST & SERIES DETAIL ==================== */}
+        {route.page === 'bibliography' && (() => {
+          const sorted = [...BIBLIOGRAPHY_ENTRIES].sort((x, y) => {
+            const xy = Number(x.year || 9999);
+            const yy = Number(y.year || 9999);
+            return xy - yy || x.title.localeCompare(y.title, 'ar');
+          });
+          return (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+              <div className="mb-8 pb-6 border-b border-[#DDD5C4] dark:border-[#323732]">
+                <p className="text-xs text-[#193D33] dark:text-[#C8AA72] font-medium mb-1">
+                  قائمة موثّقة بالمصادر
+                </p>
+                <h1 className="font-editorial text-3xl sm:text-4xl font-bold">
+                  فهرس مؤلفات الكاتب{' '}
+                  <span className="whitespace-nowrap">جهاد{'\u00A0'}حجاج</span>
+                </h1>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed mt-4 max-w-3xl">
+                  {BIBLIOGRAPHY_INTRO}
+                </p>
+              </div>
+
+              <h2 className="font-editorial text-2xl font-bold mb-4">
+                قائمة المؤلفات الموثّقة ({sorted.length} عنوانًا)
+              </h2>
+              <div className="overflow-x-auto border border-[#DDD5C4] dark:border-[#323732] rounded-sm">
+                <table className="w-full text-sm text-right border-collapse">
+                  <thead className="bg-[#EFE9DC] dark:bg-[#252925]">
+                    <tr>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">العنوان</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">الناشر</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">السنة</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">الصفحات</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">المصدر</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">الإتاحة</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sorted.map((entry) => (
+                      <tr
+                        key={`${entry.title}-${entry.year || ''}`}
+                        className="border-t border-[#DDD5C4] dark:border-[#323732] align-top"
+                      >
+                        <td className="p-3 min-w-[220px]">
+                          <span className="font-medium text-[#262724] dark:text-[#F2EFE9]">
+                            {entry.slug ? (
+                              <AppLink
+                                route={{ page: 'book_detail', slug: entry.slug }}
+                                onNavigate={onNavigate}
+                                className="hover:underline"
+                              >
+                                {entry.title}
+                              </AppLink>
+                            ) : (
+                              entry.title
+                            )}
+                          </span>
+                          {entry.note && (
+                            <p className="text-xs text-[#5C5D57] dark:text-[#A6A8A0] mt-1 leading-relaxed">
+                              {entry.note}
+                            </p>
+                          )}
+                        </td>
+                        <td className="p-3 text-[#5C5D57] dark:text-[#A6A8A0]">{entry.publisher || '—'}</td>
+                        <td className="p-3 text-[#5C5D57] dark:text-[#A6A8A0] tabular-nums">{entry.year || '—'}</td>
+                        <td className="p-3 text-[#5C5D57] dark:text-[#A6A8A0] tabular-nums">{entry.pages || '—'}</td>
+                        <td className="p-3 text-xs text-[#5C5D57] dark:text-[#A6A8A0]">
+                          {entry.sources.map((source, idx) => (
+                            <React.Fragment key={source.url}>
+                              {idx > 0 && '، '}
+                              <a
+                                href={source.url}
+                                target="_blank"
+                                rel="nofollow noopener noreferrer"
+                                className="text-[#193D33] dark:text-[#C8AA72] hover:underline"
+                              >
+                                {source.label}
+                              </a>
+                            </React.Fragment>
+                          ))}
+                        </td>
+                        <td className="p-3 text-xs whitespace-nowrap">
+                          {entry.slug ? (
+                            <AppLink
+                              route={{ page: 'books' }}
+                              onNavigate={onNavigate}
+                              className="text-[#193D33] dark:text-[#C8AA72] font-medium hover:underline"
+                            >
+                              متاح للقراءة والتحميل
+                            </AppLink>
+                          ) : (
+                            <span className="text-[#5C5D57] dark:text-[#A6A8A0]">غير منشور رقميًا بعد</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <section className="mt-10 max-w-3xl">
+                <h2 className="font-editorial text-2xl font-bold mb-3">المنهجية والمصادر</h2>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed">
+                  {BIBLIOGRAPHY_METHOD}
+                </p>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed mt-4">
+                  الكتب التي اكتملت رقمنتها متاحة في{' '}
+                  <AppLink
+                    route={{ page: 'books' }}
+                    onNavigate={onNavigate}
+                    className="text-[#193D33] dark:text-[#C8AA72] font-medium hover:underline"
+                  >
+                    المكتبة الرقمية
+                  </AppLink>{' '}
+                  للقراءة أونلاين والتحميل PDF مجانًا. وللتعرف على الكاتب وسيرته، اقرأ{' '}
+                  <AppLink
+                    route={{ page: 'about' }}
+                    onNavigate={onNavigate}
+                    className="text-[#193D33] dark:text-[#C8AA72] font-medium hover:underline"
+                  >
+                    سيرة الكاتب جهاد محمد حجاج
+                  </AppLink>
+                  .
+                </p>
+              </section>
+            </div>
+          );
+        })()}
+
         {route.page === 'series_list' && (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
             <div className="mb-8 pb-6 border-b border-[#DDD5C4] dark:border-[#323732]">
@@ -1454,15 +1659,13 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                       )}
                     </div>
                     <div className="pt-4 border-t border-[#DDD5C4] dark:border-[#323732] flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onNavigate({ page: 'series_detail', slug: s.slug })
-                        }
+                      <AppLink
+                        route={{ page: 'series_detail', slug: s.slug }}
+                        onNavigate={onNavigate}
                         className="px-4 py-2 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
                       >
                         استعراض أجزاء السلسلة بالترتيب
-                      </button>
+                      </AppLink>
                     </div>
                   </div>
                 ))}
@@ -1474,7 +1677,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   لم تتم إضافة سلاسل كتب بعد
                 </h2>
                 <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6">
-                  يمكنك إنشاء السلاسل وترتيب أجزائها بسهولة من قسم «إدارة السلاسل» في لوحة التحكم.
+                  ستظهر سلاسل مؤلفات الكاتب هنا فور نشرها.
                 </p>
               </div>
             )}
@@ -1489,13 +1692,13 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                 <h1 className="font-editorial text-3xl font-bold mb-4">
                   السلسلة المطلوبة غير موجودة
                 </h1>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'series_list' })}
-                  className="px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
+                <AppLink
+                  route={{ page: 'series_list' }}
+                  onNavigate={onNavigate}
+                  className="inline-block px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
                 >
                   جميع السلاسل
-                </button>
+                </AppLink>
               </div>
             );
           }
@@ -1503,13 +1706,13 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
           return (
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
               <div className="mb-8 pb-6 border-b border-[#DDD5C4] dark:border-[#323732]">
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'series_list' })}
+                <AppLink
+                  route={{ page: 'series_list' }}
+                  onNavigate={onNavigate}
                   className="text-xs text-[#193D33] dark:text-[#C8AA72] hover:underline mb-2 inline-block"
                 >
                   ← العودة إلى جميع السلاسل
-                </button>
+                </AppLink>
                 <h1 className="font-editorial text-3xl sm:text-4xl font-bold">
                   {currentSeries.title}
                 </h1>
@@ -1557,8 +1760,8 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                     السيرة الذاتية والمسيرة الأدبية والصحفية
                   </p>
                   <h1 className="font-editorial text-4xl sm:text-5xl font-bold mb-4">
-                    الكاتب{' '}
-                    <span className="whitespace-nowrap">جهاد{'\u00A0'}حجاج</span>
+                    سيرة الكاتب{' '}
+                    <span className="whitespace-nowrap">جهاد{'\u00A0'}محمد{'\u00A0'}حجاج</span>
                   </h1>
                   <p className="text-base sm:text-lg text-[#262724] dark:text-[#F2EFE9] leading-relaxed">
                     {authorProfile.shortBio}
@@ -1569,7 +1772,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   <div className="aspect-[3/4] bg-[#193D33] border border-[#B2945D]/40 rounded-sm overflow-hidden flex items-center justify-center p-6 text-center text-[#F5F0E6]">
                     {portraitSource ? (
                       <img
-                        src={portraitSource}
+                        src={assetUrl(portraitSource)}
                         alt="الكاتب جهاد حجاج"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
@@ -1668,6 +1871,115 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   </ul>
                 </div>
               )}
+
+              {/* FAQ Link */}
+              <div className="pt-8 border-t border-[#DDD5C4] dark:border-[#323732] flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-editorial text-xl font-bold mb-1">
+                    الأسئلة الشائعة عن الكاتب جهاد{'\u00A0'}حجاج
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#5C5D57] dark:text-[#A6A8A0]">
+                    إجابات موجزة وموثّقة حول نشأة الكاتب وعضوياته ومجالات مؤلفاته وطريقة القراءة والتحميل.
+                  </p>
+                </div>
+                <AppLink
+                  route={{ page: 'faq' }}
+                  onNavigate={onNavigate}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>أسئلة شائعة</span>
+                  <ArrowLeft className="w-4 h-4" />
+                </AppLink>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 5B. FAQ PAGE (/faq) ==================== */}
+        {route.page === 'faq' && (
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+            <nav
+              aria-label="مسار الصفحة"
+              className="flex items-center gap-2 text-xs text-[#5C5D57] dark:text-[#A6A8A0] mb-6"
+            >
+              <AppLink
+                route={{ page: 'home' }}
+                onNavigate={onNavigate}
+                className="hover:underline"
+              >
+                الرئيسية
+              </AppLink>
+              <span>/</span>
+              <span className="text-[#262724] dark:text-[#F2EFE9] font-medium">
+                الأسئلة الشائعة
+              </span>
+            </nav>
+
+            <div className="bg-[#FAF7F0] dark:bg-[#1E211E] border border-[#DDD5C4] dark:border-[#323732] rounded-sm p-8 sm:p-12">
+              <div className="pb-8 border-b border-[#DDD5C4] dark:border-[#323732]">
+                <p className="text-xs text-[#193D33] dark:text-[#C8AA72] font-medium mb-2">
+                  معلومات موثقة من السيرة الرسمية والمكتبة الرقمية
+                </p>
+                <h1 className="font-editorial text-3xl sm:text-4xl lg:text-5xl font-bold mb-4">
+                  الأسئلة الشائعة عن الكاتب جهاد{'\u00A0'}حجاج
+                </h1>
+                <p className="text-sm sm:text-base text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed max-w-3xl">
+                  إجابات مباشرة وموثّقة حول سيرة الكاتب الصحفي والمفكر الإسلامي المصري جهاد محمد حجاج، ومسيرته الأدبية والصحفية، وعضوياته، ومجالات مؤلفاته، وكيفية قراءة وتحميل كتبه من الموقع الرسمي.
+                </p>
+              </div>
+
+              <div className="py-8 space-y-4">
+                {faqItems.map((item) => (
+                  <details
+                    key={item.number}
+                    open
+                    className="group bg-[#F5F0E6] dark:bg-[#161816] border border-[#DDD5C4] dark:border-[#323732] rounded-sm p-5 sm:p-6"
+                  >
+                    <summary className="list-none cursor-pointer flex items-start justify-between gap-4 font-editorial text-xl sm:text-2xl font-bold text-[#262724] dark:text-[#F2EFE9]">
+                      <span className="leading-snug">
+                        <span className="text-[#193D33] dark:text-[#C8AA72] ml-2">
+                          {item.number}.
+                        </span>
+                        {item.question}
+                      </span>
+                      <ChevronDown className="w-5 h-5 text-[#193D33] dark:text-[#C8AA72] shrink-0 mt-1 transition-transform group-open:rotate-180" />
+                    </summary>
+                    <div className="mt-4 pt-4 border-t border-[#DDD5C4]/70 dark:border-[#323732] text-sm sm:text-base text-[#262724] dark:text-[#F2EFE9] leading-loose space-y-3">
+                      <p>{item.answer}</p>
+                      {item.bullets && item.bullets.length > 0 && (
+                        <ul className="space-y-1.5 list-disc list-inside text-[#262724] dark:text-[#F2EFE9]">
+                          {item.bullets.map((b, idx) => (
+                            <li key={idx}>{b}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </details>
+                ))}
+              </div>
+
+              <div className="pt-8 border-t border-[#DDD5C4] dark:border-[#323732] flex flex-wrap items-center justify-between gap-4">
+                <p className="text-xs sm:text-sm text-[#5C5D57] dark:text-[#A6A8A0]">
+                  للمزيد من التفاصيل يمكنكم تصفح السيرة الذاتية الكاملة أو استكشاف المكتبة الرقمية.
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <AppLink
+                    route={{ page: 'about' }}
+                    onNavigate={onNavigate}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors"
+                  >
+                    <span>السيرة الذاتية للكاتب</span>
+                    <ArrowLeft className="w-4 h-4" />
+                  </AppLink>
+                  <AppLink
+                    route={{ page: 'books' }}
+                    onNavigate={onNavigate}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium border border-[#DDD5C4] dark:border-[#323732] text-[#262724] dark:text-[#F2EFE9] hover:border-[#193D33] dark:hover:border-[#C8AA72] rounded-sm transition-colors"
+                  >
+                    <span>تصفح المكتبة الرقمية</span>
+                  </AppLink>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1681,15 +1993,15 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   الأرشيف الصحفي غير مفعّل للجمهور حالياً
                 </h1>
                 <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6">
-                  هذا القسم مخصص للأرشيف الصحفي والمقالات التاريخية ويتم التحكم في إتاحته من خلال لوحة التحكم.
+                  هذا القسم مخصص للأرشيف الصحفي والمقالات التاريخية، وسيتاح للجمهور قريبًا.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'home' })}
-                  className="px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
+                <AppLink
+                  route={{ page: 'home' }}
+                  onNavigate={onNavigate}
+                  className="inline-block px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
                 >
                   العودة إلى الصفحة الرئيسية
-                </button>
+                </AppLink>
               </div>
             ) : (
               <div>
@@ -1730,7 +2042,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                         <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-[#DDD5C4]/60 dark:border-[#323732] text-xs">
                           {art.scannedImageUrl && (
                             <a
-                              href={art.scannedImageUrl}
+                              href={assetUrl(art.scannedImageUrl)}
                               target="_blank"
                               rel="noreferrer"
                               className="inline-flex items-center gap-1 text-[#193D33] dark:text-[#C8AA72] hover:underline"
@@ -1932,6 +2244,37 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
             </div>
           </div>
         )}
+
+        {/* ==================== 8. NOT FOUND (404) ==================== */}
+        {route.page === 'not_found' && (
+          <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+            <p className="text-xs text-[#193D33] dark:text-[#C8AA72] font-medium mb-2 tabular-nums">
+              404
+            </p>
+            <h1 className="font-editorial text-3xl sm:text-4xl font-bold mb-3">
+              الصفحة غير موجودة
+            </h1>
+            <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6 leading-relaxed">
+              عذراً، الرابط الذي تبحث عنه غير موجود أو تم نقله. يمكنك العودة إلى الصفحة الرئيسية أو تصفح المكتبة الرقمية.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <AppLink
+                route={{ page: 'home' }}
+                onNavigate={onNavigate}
+                className="px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] hover:bg-[#122D25] rounded-sm transition-colors"
+              >
+                العودة إلى الصفحة الرئيسية
+              </AppLink>
+              <AppLink
+                route={{ page: 'books' }}
+                onNavigate={onNavigate}
+                className="px-5 py-2.5 text-xs font-medium border border-[#DDD5C4] dark:border-[#323732] text-[#262724] dark:text-[#F2EFE9] hover:border-[#193D33] rounded-sm transition-colors"
+              >
+                تصفح المكتبة الرقمية
+              </AppLink>
+            </div>
+          </div>
+        )}
       </main>
 
       {/* Editorial Footer */}
@@ -2034,6 +2377,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               <BrandLogo
                 variant="stacked"
                 light
+                href="/"
                 onClick={() => onNavigate({ page: 'home' })}
               />
               <p className="text-xs sm:text-sm text-[#D4BE94]/90 max-w-sm leading-relaxed pt-2">
@@ -2047,56 +2391,74 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               </h3>
               <ul className="space-y-1.5 text-xs sm:text-sm text-[#F5F0E6]/85">
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate({ page: 'home' })}
+                  <AppLink
+                    route={{ page: 'home' }}
+                    onNavigate={onNavigate}
                     className="hover:text-[#D4BE94]"
                   >
                     الصفحة الرئيسية
-                  </button>
+                  </AppLink>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate({ page: 'books' })}
+                  <AppLink
+                    route={{ page: 'books' }}
+                    onNavigate={onNavigate}
                     className="hover:text-[#D4BE94]"
                   >
                     المكتبة الرقمية الشاملة
-                  </button>
+                  </AppLink>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate({ page: 'series_list' })}
+                  <AppLink
+                    route={{ page: 'bibliography' }}
+                    onNavigate={onNavigate}
+                    className="hover:text-[#D4BE94]"
+                  >
+                    فهرس المؤلفات الموثّق
+                  </AppLink>
+                </li>
+                <li>
+                  <AppLink
+                    route={{ page: 'series_list' }}
+                    onNavigate={onNavigate}
                     className="hover:text-[#D4BE94]"
                   >
                     سلاسل الكتب
-                  </button>
+                  </AppLink>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate({ page: 'about' })}
+                  <AppLink
+                    route={{ page: 'about' }}
+                    onNavigate={onNavigate}
                     className="hover:text-[#D4BE94]"
                   >
                     السيرة الذاتية للكاتب
-                  </button>
+                  </AppLink>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate({ page: 'contact' })}
+                  <AppLink
+                    route={{ page: 'faq' }}
+                    onNavigate={onNavigate}
+                    className="hover:text-[#D4BE94]"
+                  >
+                    أسئلة شائعة
+                  </AppLink>
+                </li>
+                <li>
+                  <AppLink
+                    route={{ page: 'contact' }}
+                    onNavigate={onNavigate}
                     className="hover:text-[#D4BE94]"
                   >
                     تواصل معنا
-                  </button>
+                  </AppLink>
                 </li>
               </ul>
             </div>
 
             <div className="md:col-span-3 space-y-3">
               <h3 className="font-editorial text-lg font-bold text-[#D4BE94]">
-                إعدادات العرض والإدارة
+                إعدادات العرض
               </h3>
               <div className="flex flex-col items-start gap-2.5 text-xs">
                 <button
@@ -2108,14 +2470,6 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   <span>{darkMode ? 'تفعيل الوضع النهاري' : 'تفعيل الوضع الليلي المريح للقراءة'}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={onOpenAdmin}
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-sm bg-[#122D25] border border-[#B2945D]/30 text-[#D4BE94] hover:text-[#F5F0E6] transition-colors"
-                >
-                  <Shield className="w-4 h-4" />
-                  <span>بوابة الإدارة ولوحة التحكم</span>
-                </button>
               </div>
 
               {/* Direct WhatsApp & Social Links if configured */}

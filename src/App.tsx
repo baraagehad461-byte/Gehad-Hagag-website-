@@ -3,9 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleAuthProvider } from './lib/firebase.ts';
+import { backendFetch, backendUrl } from './lib/backend.ts';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AdminUserItem,
   ArticleItem,
@@ -15,71 +14,72 @@ import {
   SeriesItem,
   SiteSettingsData,
 } from './types/cms.ts';
-import { PublicRoute, PublicViews } from './components/PublicViews.tsx';
-import { AdminDashboard } from './components/AdminDashboard.tsx';
-import { PdfReaderModal } from './components/PdfReaderModal.tsx';
+import { PublicViews } from './components/PublicViews.tsx';
 import { SeoHead } from './components/SeoHead.tsx';
+import { PublicRoute, parsePathnameToRoute, routeToPathname } from './lib/routes.ts';
+import {
+  ABOUT_DESCRIPTION,
+  ABOUT_TITLE,
+  ADMIN_TITLE,
+  ARCHIVE_DESCRIPTION,
+  ARCHIVE_TITLE,
+  BOOKS_DESCRIPTION,
+  BOOKS_TITLE,
+  CONTACT_DESCRIPTION,
+  CONTACT_TITLE,
+  FAQ_DESCRIPTION,
+  FAQ_TITLE,
+  HOME_DESCRIPTION,
+  HOME_TITLE,
+  NOT_FOUND_TITLE,
+  SERIES_LIST_DESCRIPTION,
+  SERIES_LIST_TITLE,
+  getBookDescription,
+  getBookTitle,
+  getCategoryDescription,
+  getCategoryTitle,
+  getSeriesDescription,
+  getSeriesTitle,
+} from './lib/seo.ts';
+import { BIBLIOGRAPHY_DESCRIPTION, BIBLIOGRAPHY_TITLE } from './lib/bibliography.ts';
 import { Loader2 } from 'lucide-react';
 
-function parsePathnameToRoute(pathname: string): {
-  isAdmin: boolean;
-  publicRoute: PublicRoute;
-} {
-  const clean = decodeURIComponent(pathname).replace(/\/+$/, '') || '/';
-  if (clean === '/admin' || clean.startsWith('/admin/')) {
-    return { isAdmin: true, publicRoute: { page: 'home' } };
-  }
-  if (clean === '/books') {
-    return { isAdmin: false, publicRoute: { page: 'books' } };
-  }
-  if (clean.startsWith('/category/')) {
-    const slug = clean.replace('/category/', '');
-    return { isAdmin: false, publicRoute: { page: 'books', categorySlug: slug } };
-  }
-  if (clean.startsWith('/book/')) {
-    const slug = clean.replace('/book/', '');
-    return { isAdmin: false, publicRoute: { page: 'book_detail', slug } };
-  }
-  if (clean === '/series') {
-    return { isAdmin: false, publicRoute: { page: 'series_list' } };
-  }
-  if (clean.startsWith('/series/')) {
-    const slug = clean.replace('/series/', '');
-    return { isAdmin: false, publicRoute: { page: 'series_detail', slug } };
-  }
-  if (clean === '/about') {
-    return { isAdmin: false, publicRoute: { page: 'about' } };
-  }
-  if (clean === '/archive') {
-    return { isAdmin: false, publicRoute: { page: 'archive' } };
-  }
-  if (clean === '/contact') {
-    return { isAdmin: false, publicRoute: { page: 'contact' } };
-  }
-  return { isAdmin: false, publicRoute: { page: 'home' } };
+const AdminDashboard = React.lazy(() =>
+  import('./components/AdminDashboard.tsx').then((m) => ({ default: m.AdminDashboard }))
+);
+
+const loadFirebaseAuth = () =>
+  Promise.all([import('firebase/auth'), import('./lib/firebase.ts')]);
+
+interface BootstrapPayload {
+  settings: SiteSettingsData;
+  authorProfile: AuthorProfileData;
+  categories: CategoryItem[];
+  series: SeriesItem[];
+  books: BookItem[];
+  articles: ArticleItem[];
 }
 
-function routeToPathname(route: PublicRoute): string {
-  switch (route.page) {
-    case 'home':
-      return '/';
-    case 'books':
-      return route.categorySlug
-        ? `/category/${encodeURIComponent(route.categorySlug)}`
-        : '/books';
-    case 'book_detail':
-      return `/book/${encodeURIComponent(route.slug)}`;
-    case 'series_list':
-      return '/series';
-    case 'series_detail':
-      return `/series/${encodeURIComponent(route.slug)}`;
-    case 'about':
-      return '/about';
-    case 'archive':
-      return '/archive';
-    case 'contact':
-      return '/contact';
+function readInitialBootstrap(): BootstrapPayload | null {
+  if (typeof document === 'undefined') return null;
+  const el = document.getElementById('__BOOTSTRAP__');
+  if (!el?.textContent) return null;
+  try {
+    const data = JSON.parse(el.textContent);
+    if (data && data.settings && data.authorProfile) {
+      return {
+        settings: data.settings,
+        authorProfile: data.authorProfile,
+        categories: data.categories || [],
+        series: data.series || [],
+        books: data.books || [],
+        articles: data.articles || [],
+      };
+    }
+  } catch {
+    // Ignore malformed bootstrap script and fall back to network fetch.
   }
+  return null;
 }
 
 export default function App() {
@@ -90,21 +90,41 @@ export default function App() {
   );
   const [darkMode, setDarkMode] = useState<boolean>(false);
 
-  // Public Data State
-  const [loadingBootstrap, setLoadingBootstrap] = useState<boolean>(true);
+  // Public Data State — seeded from SSR __BOOTSTRAP__ when available so visitors
+  // render immediately with no spinner, then revalidated in the background.
+  const [initialBootstrap] = useState<BootstrapPayload | null>(() => readInitialBootstrap());
+  const hasBootstrapDataRef = useRef<boolean>(Boolean(initialBootstrap));
+  const [loadingBootstrap, setLoadingBootstrap] = useState<boolean>(!initialBootstrap);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
-  const [settings, setSettings] = useState<SiteSettingsData | null>(null);
-  const [authorProfile, setAuthorProfile] = useState<AuthorProfileData | null>(null);
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [series, setSeries] = useState<SeriesItem[]>([]);
-  const [books, setBooks] = useState<BookItem[]>([]);
-  const [articles, setArticles] = useState<ArticleItem[]>([]);
+  const [settings, setSettings] = useState<SiteSettingsData | null>(
+    initialBootstrap?.settings ?? null
+  );
+  const [authorProfile, setAuthorProfile] = useState<AuthorProfileData | null>(
+    initialBootstrap?.authorProfile ?? null
+  );
+  const [categories, setCategories] = useState<CategoryItem[]>(
+    initialBootstrap?.categories ?? []
+  );
+  const [series, setSeries] = useState<SeriesItem[]>(
+    initialBootstrap?.series ?? []
+  );
+  const [books, setBooks] = useState<BookItem[]>(
+    initialBootstrap?.books ?? []
+  );
+  const [articles, setArticles] = useState<ArticleItem[]>(
+    initialBootstrap?.articles ?? []
+  );
 
-  // Active PDF Reader Book
-  const [readingBook, setReadingBook] = useState<BookItem | null>(null);
+  // Book detail payload: the bootstrap only carries listing fields, so the full
+  // description is fetched on demand for the active book page.
+  const [detailBook, setDetailBook] = useState<BookItem | null>(null);
+  const [detailLoading, setDetailLoading] = useState<boolean>(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
-  // Auth State (Token kept strictly in memory per security guidelines)
-  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  // Auth State (Token kept strictly in memory per security guidelines; Firebase loaded on /admin only)
+  const [authLoading, setAuthLoading] = useState<boolean>(initialParsed.isAdmin);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AdminUserItem | null>(null);
 
@@ -114,7 +134,7 @@ export default function App() {
   const fetchPublicBootstrap = useCallback(async () => {
     try {
       setBootstrapError(null);
-      const res = await fetch('/api/public/bootstrap');
+      const res = await backendFetch('/api/public/bootstrap');
       if (!res.ok) {
         throw new Error('تعذر الاتصال بالخادم لتحميل بيانات المكتبة.');
       }
@@ -125,8 +145,12 @@ export default function App() {
       setSeries(data.series || []);
       setBooks(data.books || []);
       setArticles(data.articles || []);
+      hasBootstrapDataRef.current = Boolean(data.settings && data.authorProfile);
     } catch (err: any) {
-      setBootstrapError(err.message || 'تعذر تحميل بيانات الموقع.');
+      // Keep already-rendered SSR bootstrap data if background revalidation fails.
+      if (!hasBootstrapDataRef.current) {
+        setBootstrapError(err.message || 'تعذر تحميل بيانات الموقع.');
+      }
     } finally {
       setLoadingBootstrap(false);
     }
@@ -156,36 +180,64 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Firebase Auth listener
+  // Load Firebase Auth dynamically ONLY when visiting /admin so public visitors
+  // never download firebase/auth or trigger Google auth iframes.
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (!firebaseUser) {
-        setAuthToken(null);
-        setCurrentUser(null);
-        setAuthLoading(false);
-        return;
-      }
-      try {
-        const token = await firebaseUser.getIdToken();
-        setAuthToken(token);
-        const res = await fetch('/api/auth/me', {
-          headers: { Authorization: `Bearer ${token}` },
+    if (!isAdminView) return;
+
+    let active = true;
+    let sessionRequest: AbortController | undefined;
+    let unsubscribe: (() => void) | undefined;
+
+    setAuthLoading(true);
+    loadFirebaseAuth()
+      .then(([{ onIdTokenChanged }, { auth }]) => {
+        if (!active) return;
+        unsubscribe = onIdTokenChanged(auth, async (firebaseUser) => {
+          sessionRequest?.abort();
+          const request = new AbortController();
+          sessionRequest = request;
+          if (!firebaseUser) {
+            setAuthToken(null);
+            setCurrentUser(null);
+            setAuthLoading(false);
+            return;
+          }
+          try {
+            const token = await firebaseUser.getIdToken();
+            if (request.signal.aborted) return;
+            const res = await backendFetch('/api/auth/me', {
+              headers: { Authorization: `Bearer ${token}` },
+              signal: request.signal,
+            });
+            const data = await res.json();
+            if (request.signal.aborted) return;
+            if (!res.ok) throw new Error(data.error || 'تعذر التحقق من جلسة الإدارة.');
+            setAuthToken(token);
+            setCurrentUser(data.user);
+            setAuthError(null);
+          } catch (error) {
+            if (request.signal.aborted) return;
+            setAuthToken(null);
+            setCurrentUser(null);
+            setAuthError(error instanceof Error ? error.message : 'تعذر الاتصال بخادم الإدارة.');
+          } finally {
+            if (!request.signal.aborted) setAuthLoading(false);
+          }
         });
-        if (res.ok) {
-          const data = await res.json();
-          setCurrentUser(data.user);
-        } else {
-          setCurrentUser(null);
-        }
-      } catch (err) {
-        console.error('Error syncing user session:', err);
-        setCurrentUser(null);
-      } finally {
+      })
+      .catch((error) => {
+        if (!active) return;
+        setAuthError(error instanceof Error ? error.message : 'تعذر تحميل نظام المصادقة.');
         setAuthLoading(false);
-      }
-    });
-    return () => unsubscribe();
-  }, []);
+      });
+
+    return () => {
+      active = false;
+      sessionRequest?.abort();
+      unsubscribe?.();
+    };
+  }, [isAdminView]);
 
   // Track real public analytics events & check slug redirects
   const trackEvent = useCallback(
@@ -194,7 +246,7 @@ export default function App() {
       extra: { path?: string; bookId?: number; categoryId?: number; seriesId?: number } = {}
     ) => {
       try {
-        await fetch('/api/public/analytics', {
+        await backendFetch('/api/public/analytics', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -215,23 +267,13 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (isAdminView || loadingBootstrap) return;
+    if (isAdminView || loadingBootstrap || publicRoute.page === 'not_found') return;
     const path = routeToPathname(publicRoute);
 
     if (publicRoute.page === 'book_detail') {
       const matched = books.find((b) => b.slug === publicRoute.slug);
       if (matched) {
         trackEvent('book_view', { path, bookId: matched.id });
-      } else {
-        // Check if slug was changed and has a redirect
-        fetch(`/api/public/redirect?type=book&slug=${encodeURIComponent(publicRoute.slug)}`)
-          .then((r) => r.json())
-          .then((d) => {
-            if (d?.newSlug) {
-              handleNavigatePublic({ page: 'book_detail', slug: d.newSlug });
-            }
-          })
-          .catch(() => {});
       }
     } else {
       trackEvent('page_view', { path });
@@ -248,6 +290,62 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Fetch the full book detail (including fullDescription) when a book page is
+  // opened; bootstrap books no longer carry the long description.
+  useEffect(() => {
+    if (isAdminView || publicRoute.page !== 'book_detail') {
+      setDetailBook(null);
+      setDetailError(null);
+      setDetailLoading(false);
+      return;
+    }
+
+    const slug = publicRoute.slug;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setDetailBook((prev) => (prev && prev.slug === slug ? prev : null));
+    setDetailError(null);
+    setDetailLoading(true);
+
+    (async () => {
+      try {
+        const res = await backendFetch(`/api/public/books/${encodeURIComponent(slug)}`, { signal });
+        if (signal.aborted) return;
+        if (res.status === 404) {
+          // The slug may have been renamed; follow the server-side redirect.
+          try {
+            const redirectRes = await backendFetch(
+              `/api/public/redirect?type=book&slug=${encodeURIComponent(slug)}`,
+              { signal }
+            );
+            const redirectData = await redirectRes.json();
+            if (!signal.aborted && redirectData?.newSlug && redirectData.newSlug !== slug) {
+              handleNavigatePublic({ page: 'book_detail', slug: redirectData.newSlug });
+              return;
+            }
+          } catch {
+            // Ignore redirect lookup failures and show the not-found state.
+          }
+          if (!signal.aborted) setDetailError('not_found');
+          return;
+        }
+        if (!res.ok) {
+          throw new Error('تعذر تحميل تفاصيل الكتاب الكاملة.');
+        }
+        const data = await res.json();
+        if (!signal.aborted) setDetailBook(data?.book ?? null);
+      } catch (err: any) {
+        if (!signal.aborted) setDetailError(err?.message || 'تعذر تحميل تفاصيل الكتاب الكاملة.');
+      } finally {
+        if (!signal.aborted) setDetailLoading(false);
+      }
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [isAdminView, publicRoute]);
+
   const handleOpenAdmin = () => {
     setIsAdminView(true);
     if (window.location.pathname !== '/admin') {
@@ -257,62 +355,101 @@ export default function App() {
   };
 
   const handleLoginGoogle = async () => {
+    setAuthLoading(true);
+    setAuthError(null);
     try {
-      setAuthLoading(true);
+      const [{ signInWithPopup }, { auth, googleAuthProvider }] = await loadFirebaseAuth();
       await signInWithPopup(auth, googleAuthProvider);
-    } catch (err) {
-      console.error('Google Sign-In failed:', err);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      const message = code === 'auth/popup-blocked'
+        ? 'المتصفح منع نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة وحاول مرة تانية.'
+        : code === 'auth/unauthorized-domain'
+          ? 'نطاق الموقع غير مفعّل لتسجيل الدخول. تواصل مع مدير الموقع.'
+          : 'تعذر تسجيل الدخول عبر Google. حاول مرة تانية.';
+      setAuthError(message);
       setAuthLoading(false);
     }
   };
 
   const handleLogout = async () => {
+    const [{ signOut }, { auth }] = await loadFirebaseAuth();
     await signOut(auth);
     setAuthToken(null);
     setCurrentUser(null);
+    setAuthError(null);
   };
 
   const handleOpenReader = (book: BookItem) => {
-    setReadingBook(book);
+    setPdfError(null);
+    const path = `/api/books/${book.id}/read-pdf`;
     if (!isAdminView) {
-      trackEvent('reader_open', {
-        path: `/book/${book.slug}/read`,
-        bookId: book.id,
-      });
+      window.open(backendUrl(path), '_blank', 'noopener,noreferrer');
+      void trackEvent('reader_open', { path: `/book/${book.slug}/read`, bookId: book.id });
+      return;
     }
+
+    const viewer = window.open('about:blank', '_blank');
+    if (!viewer) {
+      setPdfError('المتصفح منع نافذة المعاينة. اسمح بالنوافذ المنبثقة وحاول مرة تانية.');
+      return;
+    }
+    viewer.opener = null;
+    void (async () => {
+      try {
+        const [, { auth }] = await loadFirebaseAuth();
+        const token = await auth.currentUser?.getIdToken();
+        if (!token) throw new Error('سجّل الدخول تاني عشان تفتح المعاينة.');
+        const response = await backendFetch(`/api/admin/books/${book.id}/pdf-ticket`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'تعذر فتح معاينة الكتاب.');
+        viewer.location.replace(backendUrl(`${path}?preview=${encodeURIComponent(data.ticket)}`));
+      } catch (error) {
+        viewer.close();
+        setPdfError(error instanceof Error ? error.message : 'تعذر فتح معاينة الكتاب.');
+      }
+    })();
   };
 
   const handleDownloadBook = (book: BookItem) => {
-    if (!isAdminView) {
-      trackEvent('book_download', {
-        path: `/book/${book.slug}/download`,
-        bookId: book.id,
-      });
-    }
-    const tokenQuery = authToken ? `?token=${encodeURIComponent(authToken)}` : '';
+    void trackEvent('book_download', { path: `/book/${book.slug}/download`, bookId: book.id });
     const link = document.createElement('a');
-    link.href = `/api/books/${book.id}/download-pdf${tokenQuery}`;
-    link.setAttribute('download', `${book.title}.pdf`);
-    document.body.appendChild(link);
+    link.href = backendUrl(`/api/books/${book.id}/download-pdf`);
     link.click();
-    document.body.removeChild(link);
   };
 
-  // Compute dynamic SEO metadata based on active route
+  // Compute dynamic SEO metadata based on active route (aligned 1:1 with api/render.ts)
   const seoProps = (() => {
     if (isAdminView) {
       return {
-        title: 'لوحة التحكم والإدارة',
+        title: ADMIN_TITLE,
+        description: HOME_DESCRIPTION,
         canonicalPath: '/admin',
         noIndex: true,
       };
     }
-    if (publicRoute.page === 'book_detail') {
-      const b = books.find((item) => item.slug === publicRoute.slug) || null;
+    if (publicRoute.page === 'not_found') {
       return {
-        title: b ? b.seoTitle || b.title : 'تفاصيل الكتاب',
-        description: b ? b.seoDescription || b.shortDescription || undefined : undefined,
-        canonicalPath: `/book/${publicRoute.slug}`,
+        title: NOT_FOUND_TITLE,
+        description: HOME_DESCRIPTION,
+        canonicalPath: publicRoute.path || '/404',
+        noIndex: true,
+      };
+    }
+    if (publicRoute.page === 'book_detail') {
+      const listedBook = books.find((item) => item.slug === publicRoute.slug) || null;
+      const b =
+        detailBook && detailBook.slug === publicRoute.slug ? detailBook : listedBook;
+      return {
+        title: b ? getBookTitle(b.title, b.seoTitle) : NOT_FOUND_TITLE,
+        description: b
+          ? getBookDescription(b.title, b.seoDescription, b.shortDescription)
+          : HOME_DESCRIPTION,
+        canonicalPath: `/book/${encodeURIComponent(publicRoute.slug)}`,
+        noIndex: detailError === 'not_found',
         book: b,
         breadcrumbs: b
           ? [
@@ -327,50 +464,80 @@ export default function App() {
       if (publicRoute.categorySlug) {
         const cat = categories.find((c) => c.slug === publicRoute.categorySlug);
         return {
-          title: cat ? `قسم ${cat.name}` : 'المكتبة الرقمية',
-          description: cat?.description || undefined,
-          canonicalPath: `/category/${publicRoute.categorySlug}`,
+          title: cat ? getCategoryTitle(cat.name) : NOT_FOUND_TITLE,
+          description: cat
+            ? getCategoryDescription(cat.name, cat.description)
+            : HOME_DESCRIPTION,
+          canonicalPath: `/category/${encodeURIComponent(publicRoute.categorySlug)}`,
+          noIndex: categories.length > 0 && !cat,
         };
       }
       return {
-        title: 'المكتبة الرقمية وجميع المؤلفات',
+        title: BOOKS_TITLE,
+        description: BOOKS_DESCRIPTION,
         canonicalPath: '/books',
+      };
+    }
+    if (publicRoute.page === 'bibliography') {
+      return {
+        title: BIBLIOGRAPHY_TITLE,
+        description: BIBLIOGRAPHY_DESCRIPTION,
+        canonicalPath: '/bibliography',
       };
     }
     if (publicRoute.page === 'series_list') {
       return {
-        title: 'سلاسل الكتب والموسوعات',
+        title: SERIES_LIST_TITLE,
+        description: SERIES_LIST_DESCRIPTION,
         canonicalPath: '/series',
       };
     }
     if (publicRoute.page === 'series_detail') {
       const s = series.find((item) => item.slug === publicRoute.slug);
       return {
-        title: s ? `سلسلة ${s.title}` : 'تفاصيل السلسلة',
-        description: s?.description || undefined,
-        canonicalPath: `/series/${publicRoute.slug}`,
+        title: s ? getSeriesTitle(s.title) : NOT_FOUND_TITLE,
+        description: s ? getSeriesDescription(s.title, s.description) : HOME_DESCRIPTION,
+        canonicalPath: `/series/${encodeURIComponent(publicRoute.slug)}`,
+        noIndex: !loadingBootstrap && !s,
       };
     }
     if (publicRoute.page === 'about') {
       return {
-        title: 'السيرة الذاتية والمسيرة الأدبية والصحفية',
-        description: authorProfile?.shortBio,
+        title: ABOUT_TITLE,
+        description: ABOUT_DESCRIPTION,
         canonicalPath: '/about',
+      };
+    }
+    if (publicRoute.page === 'faq') {
+      return {
+        title: FAQ_TITLE,
+        description: FAQ_DESCRIPTION,
+        canonicalPath: '/faq',
+      };
+    }
+    if (publicRoute.page === 'archive') {
+      return {
+        title: ARCHIVE_TITLE,
+        description: ARCHIVE_DESCRIPTION,
+        canonicalPath: '/archive',
+        noIndex: settings?.archivePublicEnabled !== true,
       };
     }
     if (publicRoute.page === 'contact') {
       return {
-        title: 'تواصل معنا',
+        title: CONTACT_TITLE,
+        description: CONTACT_DESCRIPTION,
         canonicalPath: '/contact',
       };
     }
     return {
+      title: HOME_TITLE,
+      description: HOME_DESCRIPTION,
       canonicalPath: '/',
-      description: settings?.heroIntro,
     };
   })();
 
-  if (loadingBootstrap) {
+  if (!isAdminView && loadingBootstrap) {
     return (
       <div className="min-h-screen bg-[#F5F0E6] text-[#262724] flex flex-col items-center justify-center p-6 text-center">
         <Loader2 className="w-8 h-8 animate-spin text-[#193D33] mb-3" />
@@ -384,7 +551,7 @@ export default function App() {
     );
   }
 
-  if (bootstrapError || !settings || !authorProfile) {
+  if (!isAdminView && (bootstrapError || !settings || !authorProfile)) {
     return (
       <div className="min-h-screen bg-[#F5F0E6] text-[#262724] flex flex-col items-center justify-center p-6 text-center">
         <h1 className="font-editorial text-2xl font-bold mb-2">
@@ -409,17 +576,28 @@ export default function App() {
       <SeoHead {...seoProps} />
 
       {isAdminView ? (
-        <AdminDashboard
-          currentUser={currentUser}
-          authLoading={authLoading}
-          authToken={authToken}
-          onLoginGoogle={handleLoginGoogle}
-          onLogout={handleLogout}
-          onBackToSite={() => handleNavigatePublic({ page: 'home' })}
-          onPreviewBookPdf={(book) => handleOpenReader(book)}
-          onRefreshPublicData={fetchPublicBootstrap}
-        />
-      ) : (
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#F5F0E6] text-[#262724] flex flex-col items-center justify-center p-6 text-center">
+              <Loader2 className="w-8 h-8 animate-spin text-[#193D33] mb-3" />
+              <p className="text-xs text-[#5C5D57]">جاري تحميل لوحة التحكم...</p>
+            </div>
+          }
+        >
+          <AdminDashboard
+            currentUser={currentUser}
+            authLoading={authLoading}
+            authError={authError}
+            pdfError={pdfError}
+            authToken={authToken}
+            onLoginGoogle={handleLoginGoogle}
+            onLogout={handleLogout}
+            onBackToSite={() => handleNavigatePublic({ page: 'home' })}
+            onPreviewBookPdf={(book) => handleOpenReader(book)}
+            onRefreshPublicData={fetchPublicBootstrap}
+          />
+        </Suspense>
+      ) : settings && authorProfile ? (
         <PublicViews
           route={publicRoute}
           onNavigate={handleNavigatePublic}
@@ -432,22 +610,16 @@ export default function App() {
           series={series}
           books={books}
           articles={articles}
+          detailBook={detailBook}
+          detailLoading={detailLoading}
+          detailError={detailError}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           isAdminLoggedIn={Boolean(
             currentUser && ['super_admin', 'admin', 'editor'].includes(currentUser.role)
           )}
         />
-      )}
-
-      {readingBook && (
-        <PdfReaderModal
-          book={readingBook}
-          authToken={authToken}
-          onClose={() => setReadingBook(null)}
-          onDownload={handleDownloadBook}
-        />
-      )}
+      ) : null}
     </>
   );
 }
