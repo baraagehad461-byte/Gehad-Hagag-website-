@@ -41,6 +41,7 @@ function latestLastmod(...values: unknown[]): string | null {
 interface SitemapEntry {
   loc: string;
   lastmod: string | null;
+  images?: Array<{ loc: string; title?: string }>;
 }
 
 function buildSitemapXml(data: Json, site: string): string {
@@ -97,9 +98,18 @@ function buildSitemapXml(data: Json, site: string): string {
   }
 
   for (const b of books) {
+    const cover = typeof b.coverUrl === 'string' ? b.coverUrl.trim() : '';
+    const coverLoc = cover
+      ? /^https?:\/\//.test(cover)
+        ? cover
+        : `${site}${cover.startsWith('/') ? '' : '/'}${cover}`
+      : '';
     entries.push({
       loc: `${site}/book/${encodeURIComponent(b.slug)}`,
       lastmod: latestLastmod(b.updatedAt, b.createdAt),
+      ...(coverLoc
+        ? { images: [{ loc: coverLoc, title: `غلاف كتاب ${String(b.title ?? '')}`.trim() }] }
+        : {}),
     });
   }
 
@@ -129,6 +139,13 @@ function buildSitemapXml(data: Json, site: string): string {
   const body = entries
     .map((entry) => {
       const lines = [`    <loc>${escXml(entry.loc)}</loc>`];
+      for (const image of entry.images || []) {
+        lines.push(
+          `    <image:image>\n      <image:loc>${escXml(image.loc)}</image:loc>${
+            image.title ? `\n      <image:title>${escXml(image.title)}</image:title>` : ''
+          }\n    </image:image>`
+        );
+      }
       if (entry.lastmod) {
         lines.push(`    <lastmod>${entry.lastmod}</lastmod>`);
       }
@@ -136,7 +153,7 @@ function buildSitemapXml(data: Json, site: string): string {
     })
     .join('\n');
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${body}\n</urlset>\n`;
 }
 
 export async function GET(request: Request): Promise<Response> {

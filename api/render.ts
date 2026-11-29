@@ -143,6 +143,14 @@ interface Page {
   noIndex?: boolean;
   ogType?: string;
   ogBook?: { author?: string; isbn?: string; releaseDate?: string; tags?: string[] };
+  citation?: {
+    title: string;
+    author: string;
+    publisher?: string;
+    year?: string;
+    isbn?: string;
+    pages?: string;
+  };
   image?: string | null;
   schema: Json[];
   body: string;
@@ -265,6 +273,29 @@ async function buildPage(path: string, site: string): Promise<Page> {
 
   if (path === '/') {
     const featured = [...books].sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured)).slice(0, 24);
+    // Home shows a short, honest slice of the documented bibliography so a crawler
+    // landing on the front page immediately sees titles, publishers and years —
+    // the exact facts AI answers quote — instead of only a hero paragraph.
+    const homeHighlights = BIBLIOGRAPHY_ENTRIES.filter((e) => e.publisher || e.year).slice(0, 8);
+    const BOOKS_HOME_LIST = homeHighlights.length
+      ? `<h2>من المؤلفات الموثّقة</h2><ul>${homeHighlights
+          .map((e) => {
+            const meta = [e.publisher, e.year].filter(Boolean).join(' — ');
+            return `<li>«${esc(e.title)}»${meta ? ` — ${esc(meta)}` : ''}${
+              e.slug ? ` — <a href="/book/${encodeURIComponent(e.slug)}">متاح على الموقع</a>` : ''
+            }</li>`;
+          })
+          .join('')}</ul><p>هذه نماذج من المؤلفات الموثّقة بالمصادر، والقائمة الكاملة في <a href="/bibliography">فهرس المؤلفات</a>.</p>`
+      : '';
+    const homeFaq = buildFaqItems(categories.map((c) => c.name)).slice(0, 4);
+    const HOME_FAQ_BLOCK = homeFaq.length
+      ? `<h2>أسئلة شائعة</h2>${homeFaq
+          .map(
+            (item) =>
+              `<p><strong>${esc(item.question)}</strong><br />${esc(clip(item.answer, 280))}</p>`
+          )
+          .join('')}<p><a href="/faq">كل الأسئلة الشائعة عن الكاتب ومؤلفاته</a></p>`
+      : '';
     return {
       status: 200,
       title: HOME_TITLE,
@@ -286,13 +317,20 @@ async function buildPage(path: string, site: string): Promise<Page> {
       ],
       body: `<h1>الكاتب جهاد محمد حجاج</h1><p>${esc(settings.heroIntro || HOME_DESCRIPTION)}</p>${
         author.shortBio ? `<p>${esc(clip(author.shortBio, 500))}</p>` : ''
-      }${featured.length ? `<h2>من مؤلفات الكاتب</h2><ul>${featured.map(bookLink).join('')}</ul>` : ''}${
+      }<h2>المكتبة الرقمية الرسمية</h2><p>هذا هو الموقع الرسمي للكاتب الصحفي والمفكر الإسلامي المصري جهاد محمد حجاج، وفيه تُنشر مؤلفاته تدريجيًا للقراءة أونلاين والتحميل بصيغة PDF مجانًا، مع بيانات كل كتاب كاملة: دار النشر وسنة الإصدار وعدد الصفحات والرقم الدولي المعياري ISBN. وإلى جانب الكتب المتاحة، يضم الموقع <a href="/bibliography">فهرسًا موثّقًا للمؤلفات</a> يعرض العناوين ودور النشر وسنوات الإصدار كما وردت في المصادر، و<a href="/about">سيرة كاملة للكاتب</a>، و<a href="/faq">إجابات عن الأسئلة الشائعة</a> حول المؤلفات وطريقة القراءة والتحميل.</p>${
+        BOOKS_HOME_LIST
+      }${featured.length ? `<h2>الكتب المتاحة الآن للقراءة والتحميل</h2><ul>${featured.map(bookLink).join('')}</ul>` : ''}${
         categories.length
           ? `<h2>أقسام المكتبة</h2><ul>${categories
-              .map((c) => `<li><a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a></li>`)
+              .map(
+                (c) =>
+                  `<li><a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a>${
+                    Number(c.bookCount) > 0 ? ` — ${esc(c.bookCount)} كتاب متاح` : ''
+                  }</li>`
+              )
               .join('')}</ul>`
           : ''
-      }`,
+      }${HOME_FAQ_BLOCK}<h2>الاقتباس والتوثيق</h2><p>الاسم المعتمد في الاقتباس: «جهاد محمد حجاج» أو «الكاتب جهاد حجاج». الموقع الرسمي: <a href="${site}/">gehadhagag.com</a>، وفيه بيانات كل كتاب موثّقة (الناشر والسنة وعدد الصفحات وISBN) يمكن الرجوع إليها عند التوثيق.</p>`,
       bootstrapData: data,
     };
   }
@@ -548,6 +586,11 @@ async function buildPage(path: string, site: string): Promise<Page> {
           ? { isPartOf: seriesParts }
           : {}),
     };
+    const citationLine = `${b.title}${b.subtitle ? `: ${b.subtitle}` : ''} — جهاد محمد حجاج${
+      b.publisher ? `، ${b.publisher}` : ''
+    }${b.publicationYear ? `، ${b.publicationYear}` : ''}${
+      b.pageCount ? `، ${b.pageCount} صفحة` : ''
+    }${b.isbn ? `، ISBN ${b.isbn}` : ''}. ${site}${url}`;
     return {
       status: 200,
       title: getBookTitle(b.title, b.seoTitle),
@@ -561,6 +604,14 @@ async function buildPage(path: string, site: string): Promise<Page> {
         tags: [...cats.map((c) => c.name), 'كتب إسلامية', 'تحميل PDF'].slice(0, 6),
       },
       image: cover,
+      citation: {
+        title: b.subtitle ? `${b.title}: ${b.subtitle}` : b.title,
+        author: 'جهاد محمد حجاج',
+        publisher: b.publisher ? String(b.publisher) : undefined,
+        year: b.publicationYear ? String(b.publicationYear) : undefined,
+        isbn: b.isbn ? String(b.isbn) : undefined,
+        pages: b.pageCount ? String(b.pageCount) : undefined,
+      },
       schema: [
         ...base,
         bookSchema,
@@ -591,7 +642,9 @@ async function buildPage(path: string, site: string): Promise<Page> {
         paragraphs.length ? `<h2>عن كتاب ${esc(b.title)}</h2>${paragraphs.map((p) => `<p>${esc(p)}</p>`).join('')}` : ''
       }<h2>بيانات الكتاب</h2><table><tbody>${facts
         .map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`)
-        .join('')}</tbody></table><h2>القراءة والتحميل</h2><p>${availability}</p><p><a href="/books">تصفح كل مؤلفات الكاتب</a> · <a href="/bibliography">فهرس المؤلفات الموثّق</a></p><h2>عن المؤلف</h2><p>${esc(
+        .join('')}</tbody></table><h2>الاستشهاد بالكتاب</h2><p>يمكن الاستشهاد بهذا الكتاب بالصيغة التالية عند التوثيق أو الكتابة عنه:</p><blockquote><p>${esc(
+        citationLine
+      )}</p></blockquote><p>الرابط الدائم لصفحة الكتاب: <a href="${site}${url}">${site}${url}</a></p><h2>القراءة والتحميل</h2><p>${availability}</p><p><a href="/books">تصفح كل مؤلفات الكاتب</a> · <a href="/bibliography">فهرس المؤلفات الموثّق</a></p><h2>عن المؤلف</h2><p>${esc(
         clip(author.shortBio || 'جهاد محمد حجاج كاتب صحفي ومفكر إسلامي مصري، عضو اتحاد كتاب مصر، صدر له أكثر من مائتي كتاب في السيرة النبوية والتاريخ الإسلامي والعلوم الشرعية.', 420)
       )} <a href="/about">اقرأ السيرة الكاملة للكاتب جهاد حجاج</a>.</p><h2>كتب أخرى للكاتب</h2>${
         related.length
@@ -859,9 +912,9 @@ async function buildPage(path: string, site: string): Promise<Page> {
       description: CONTACT_DESCRIPTION,
       path: '/contact',
       schema: [...base, { '@type': 'ContactPage', url: `${site}/contact`, inLanguage: 'ar' }],
-      body: `<h1>تواصل مع الكاتب جهاد حجاج</h1><p>نرحب بتواصلكم واستفساراتكم حول مؤلفات وإصدارات الكاتب جهاد حجاج وطلبات النشر والتوزيع.</p>${
+      body: `<h1>تواصل مع الكاتب جهاد حجاج</h1><p>نرحب بتواصلكم واستفساراتكم حول مؤلفات وإصدارات الكاتب جهاد حجاج وطلبات النشر والتوزيع.</p><p>يمكن أن يكون التواصل بخصوص: حقوق النشر وإعادة الطبع، أو الاقتباس من الكتب أو من صفحات الموقع، أو طلب نسخة مطبوعة من إصدار غير متاح رقميًا، أو دعوة لحضور ندوة أو مناقشة، أو الإبلاغ عن رابط تحميل لا يعمل.</p>${
         contactItems.length ? `<ul>${contactItems.join('')}</ul>` : ''
-      }`,
+      }<p>قبل التواصل بخصوص حقوق النشر أو إعادة الطبع، يمكنك الرجوع إلى <a href="/bibliography">فهرس المؤلفات الموثّق</a> لمعرفة دار النشر وسنة الإصدار لكل عنوان، ومراجعة <a href="/about">سيرة الكاتب</a> و<a href="/faq">الأسئلة الشائعة</a>.</p>`,
       bootstrapData: data,
     };
   }
@@ -923,6 +976,21 @@ function render(html: string, page: Page, site: string): string {
           ...(page.ogBook.tags || []).map(
             (tag) => `<meta property="book:tag" content="${esc(tag)}" />`
           ),
+        ]
+      : []),
+    ...(page.citation
+      ? [
+          `<meta name="citation_title" content="${esc(page.citation.title)}" />`,
+          `<meta name="citation_author" content="${esc(page.citation.author)}" />`,
+          page.citation.publisher
+            ? `<meta name="citation_publisher" content="${esc(page.citation.publisher)}" />`
+            : '',
+          page.citation.year
+            ? `<meta name="citation_publication_date" content="${esc(page.citation.year)}" />`
+            : '',
+          page.citation.isbn ? `<meta name="citation_isbn" content="${esc(page.citation.isbn)}" />` : '',
+          `<meta name="citation_language" content="ar" />`,
+          `<meta name="citation_public_url" content="${esc(url)}" />`,
         ]
       : []),
     `<meta name="twitter:card" content="summary_large_image" />`,
