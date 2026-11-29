@@ -40,6 +40,11 @@ import { AppLink } from './AppLink.tsx';
 import type { PublicRoute } from '../lib/routes.ts';
 import { buildFaqItems } from '../lib/faq.ts';
 import { formatBookHeading } from '../lib/seo.ts';
+import {
+  BIBLIOGRAPHY_ENTRIES,
+  BIBLIOGRAPHY_INTRO,
+  BIBLIOGRAPHY_METHOD,
+} from '../lib/bibliography.ts';
 
 export type { PublicRoute };
 
@@ -365,15 +370,15 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               المؤلفات
             </AppLink>
             <AppLink
-              route={{ page: 'series_list' }}
+              route={{ page: 'bibliography' }}
               onNavigate={onNavigate}
               className={`hover:text-[#193D33] dark:hover:text-[#C8AA72] transition-colors whitespace-nowrap shrink-0 py-1 ${
-                route.page === 'series_list' || route.page === 'series_detail'
+                route.page === 'bibliography'
                   ? 'text-[#193D33] dark:text-[#C8AA72] font-semibold border-b-2 border-[#193D33] dark:border-[#C8AA72]'
                   : ''
               }`}
             >
-              السلاسل
+              فهرس المؤلفات
             </AppLink>
             <AppLink
               route={{ page: 'about' }}
@@ -451,6 +456,14 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
               className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
             >
               المؤلفات والمكتبة الرقمية
+            </AppLink>
+            <AppLink
+              route={{ page: 'bibliography' }}
+              onNavigate={onNavigate}
+              onClick={() => setMobileMenuOpen(false)}
+              className="block w-full text-right px-3 py-2 text-sm font-medium rounded-sm hover:bg-[#EFE9DC] dark:hover:bg-[#252925]"
+            >
+              فهرس المؤلفات الموثّق
             </AppLink>
             <AppLink
               route={{ page: 'series_list' }}
@@ -1485,6 +1498,134 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
         })()}
 
         {/* ==================== 4. SERIES LIST & SERIES DETAIL ==================== */}
+        {route.page === 'bibliography' && (() => {
+          const sorted = [...BIBLIOGRAPHY_ENTRIES].sort((x, y) => {
+            const xy = Number(x.year || 9999);
+            const yy = Number(y.year || 9999);
+            return xy - yy || x.title.localeCompare(y.title, 'ar');
+          });
+          return (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+              <div className="mb-8 pb-6 border-b border-[#DDD5C4] dark:border-[#323732]">
+                <p className="text-xs text-[#193D33] dark:text-[#C8AA72] font-medium mb-1">
+                  قائمة موثّقة بالمصادر
+                </p>
+                <h1 className="font-editorial text-3xl sm:text-4xl font-bold">
+                  فهرس مؤلفات الكاتب{' '}
+                  <span className="whitespace-nowrap">جهاد{'\u00A0'}حجاج</span>
+                </h1>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed mt-4 max-w-3xl">
+                  {BIBLIOGRAPHY_INTRO}
+                </p>
+              </div>
+
+              <h2 className="font-editorial text-2xl font-bold mb-4">
+                قائمة المؤلفات الموثّقة ({sorted.length} عنوانًا)
+              </h2>
+              <div className="overflow-x-auto border border-[#DDD5C4] dark:border-[#323732] rounded-sm">
+                <table className="w-full text-sm text-right border-collapse">
+                  <thead className="bg-[#EFE9DC] dark:bg-[#252925]">
+                    <tr>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">العنوان</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">الناشر</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">السنة</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">الصفحات</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">المصدر</th>
+                      <th scope="col" className="p-3 font-semibold whitespace-nowrap">الإتاحة</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sorted.map((entry) => (
+                      <tr
+                        key={`${entry.title}-${entry.year || ''}`}
+                        className="border-t border-[#DDD5C4] dark:border-[#323732] align-top"
+                      >
+                        <td className="p-3 min-w-[220px]">
+                          <span className="font-medium text-[#262724] dark:text-[#F2EFE9]">
+                            {entry.slug ? (
+                              <AppLink
+                                route={{ page: 'book_detail', slug: entry.slug }}
+                                onNavigate={onNavigate}
+                                className="hover:underline"
+                              >
+                                {entry.title}
+                              </AppLink>
+                            ) : (
+                              entry.title
+                            )}
+                          </span>
+                          {entry.note && (
+                            <p className="text-xs text-[#5C5D57] dark:text-[#A6A8A0] mt-1 leading-relaxed">
+                              {entry.note}
+                            </p>
+                          )}
+                        </td>
+                        <td className="p-3 text-[#5C5D57] dark:text-[#A6A8A0]">{entry.publisher || '—'}</td>
+                        <td className="p-3 text-[#5C5D57] dark:text-[#A6A8A0] tabular-nums">{entry.year || '—'}</td>
+                        <td className="p-3 text-[#5C5D57] dark:text-[#A6A8A0] tabular-nums">{entry.pages || '—'}</td>
+                        <td className="p-3 text-xs text-[#5C5D57] dark:text-[#A6A8A0]">
+                          {entry.sources.map((source, idx) => (
+                            <React.Fragment key={source.url}>
+                              {idx > 0 && '، '}
+                              <a
+                                href={source.url}
+                                target="_blank"
+                                rel="nofollow noopener noreferrer"
+                                className="text-[#193D33] dark:text-[#C8AA72] hover:underline"
+                              >
+                                {source.label}
+                              </a>
+                            </React.Fragment>
+                          ))}
+                        </td>
+                        <td className="p-3 text-xs whitespace-nowrap">
+                          {entry.slug ? (
+                            <AppLink
+                              route={{ page: 'books' }}
+                              onNavigate={onNavigate}
+                              className="text-[#193D33] dark:text-[#C8AA72] font-medium hover:underline"
+                            >
+                              متاح للقراءة والتحميل
+                            </AppLink>
+                          ) : (
+                            <span className="text-[#5C5D57] dark:text-[#A6A8A0]">غير منشور رقميًا بعد</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <section className="mt-10 max-w-3xl">
+                <h2 className="font-editorial text-2xl font-bold mb-3">المنهجية والمصادر</h2>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed">
+                  {BIBLIOGRAPHY_METHOD}
+                </p>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] leading-relaxed mt-4">
+                  الكتب التي اكتملت رقمنتها متاحة في{' '}
+                  <AppLink
+                    route={{ page: 'books' }}
+                    onNavigate={onNavigate}
+                    className="text-[#193D33] dark:text-[#C8AA72] font-medium hover:underline"
+                  >
+                    المكتبة الرقمية
+                  </AppLink>{' '}
+                  للقراءة أونلاين والتحميل PDF مجانًا. وللتعرف على الكاتب وسيرته، اقرأ{' '}
+                  <AppLink
+                    route={{ page: 'about' }}
+                    onNavigate={onNavigate}
+                    className="text-[#193D33] dark:text-[#C8AA72] font-medium hover:underline"
+                  >
+                    سيرة الكاتب جهاد محمد حجاج
+                  </AppLink>
+                  .
+                </p>
+              </section>
+            </div>
+          );
+        })()}
+
         {route.page === 'series_list' && (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
             <div className="mb-8 pb-6 border-b border-[#DDD5C4] dark:border-[#323732]">
@@ -2265,6 +2406,15 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                     className="hover:text-[#D4BE94]"
                   >
                     المكتبة الرقمية الشاملة
+                  </AppLink>
+                </li>
+                <li>
+                  <AppLink
+                    route={{ page: 'bibliography' }}
+                    onNavigate={onNavigate}
+                    className="hover:text-[#D4BE94]"
+                  >
+                    فهرس المؤلفات الموثّق
                   </AppLink>
                 </li>
                 <li>

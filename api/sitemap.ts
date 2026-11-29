@@ -53,18 +53,40 @@ function buildSitemapXml(data: Json, site: string): string {
   const series: Json[] = (data.series || []).filter((s: Json) => s.isVisible !== false);
 
   const bookDates = books.map((b) => b.updatedAt || b.createdAt);
-  const seriesDates = series.map((s) => s.updatedAt || s.createdAt);
   const settingsDate = settings.updatedAt || null;
   const authorDate = author.updatedAt || settingsDate;
 
   const entries: SitemapEntry[] = [
     { loc: `${site}/`, lastmod: latestLastmod(settingsDate, authorDate, ...bookDates) },
     { loc: `${site}/books`, lastmod: latestLastmod(settingsDate, ...bookDates) },
-    { loc: `${site}/series`, lastmod: latestLastmod(settingsDate, ...seriesDates, ...bookDates) },
+    { loc: `${site}/bibliography`, lastmod: latestLastmod(settingsDate, authorDate) },
     { loc: `${site}/about`, lastmod: latestLastmod(authorDate, settingsDate) },
     { loc: `${site}/faq`, lastmod: latestLastmod(authorDate, settingsDate) },
     { loc: `${site}/contact`, lastmod: latestLastmod(settingsDate) },
   ];
+
+  // /series is noindexed while it has no series, so it stays out of the sitemap
+  // (a sitemap entry for a noindex page is a contradictory signal).
+  const seriesWithBooks = series
+    .map((s) => ({
+      series: s,
+      booksInSeries: books.filter((b) =>
+        (b.seriesLinks || []).some((l: Json) => l.seriesSlug === s.slug || l.seriesId === s.id)
+      ),
+    }))
+    .filter((entry) => entry.booksInSeries.length > 0);
+
+  if (seriesWithBooks.length > 0) {
+    entries.push({
+      loc: `${site}/series`,
+      lastmod: latestLastmod(
+        settingsDate,
+        ...seriesWithBooks.flatMap((entry) =>
+          entry.booksInSeries.map((b) => b.updatedAt || b.createdAt)
+        )
+      ),
+    });
+  }
 
   if (settings.archivePublicEnabled === true) {
     const articles: Json[] = data.articles || [];
@@ -97,13 +119,10 @@ function buildSitemapXml(data: Json, site: string): string {
     }
   }
 
-  for (const s of series) {
-    const inSeries = books.filter((b) =>
-      (b.seriesLinks || []).some((l: Json) => l.seriesSlug === s.slug || l.seriesId === s.id)
-    );
+  for (const { series: s, booksInSeries } of seriesWithBooks) {
     entries.push({
       loc: `${site}/series/${encodeURIComponent(s.slug)}`,
-      lastmod: latestLastmod(s.updatedAt, ...inSeries.map((b) => b.updatedAt || b.createdAt)),
+      lastmod: latestLastmod(s.updatedAt, ...booksInSeries.map((b) => b.updatedAt || b.createdAt)),
     });
   }
 

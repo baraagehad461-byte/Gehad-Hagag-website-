@@ -41,6 +41,7 @@ import {
   getSeriesDescription,
   getSeriesTitle,
 } from './lib/seo.ts';
+import { BIBLIOGRAPHY_DESCRIPTION, BIBLIOGRAPHY_TITLE } from './lib/bibliography.ts';
 import { Loader2 } from 'lucide-react';
 
 const AdminDashboard = React.lazy(() =>
@@ -475,6 +476,13 @@ export default function App() {
         title: BOOKS_TITLE,
         description: BOOKS_DESCRIPTION,
         canonicalPath: '/books',
+      };
+    }
+    if (publicRoute.page === 'bibliography') {
+      return {
+        title: BIBLIOGRAPHY_TITLE,
+        description: BIBLIOGRAPHY_DESCRIPTION,
+        canonicalPath: '/bibliography',
       };
     }
     if (publicRoute.page === 'series_list') {

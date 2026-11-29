@@ -12,11 +12,20 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildFaqItems } from '../src/lib/faq.js';
 import {
+  BIBLIOGRAPHY_DESCRIPTION,
+  BIBLIOGRAPHY_ENTRIES,
+  BIBLIOGRAPHY_INTRO,
+  BIBLIOGRAPHY_METHOD,
+  BIBLIOGRAPHY_TITLE,
+} from '../src/lib/bibliography.js';
+import {
   ABOUT_DESCRIPTION,
   ABOUT_TITLE,
   ADMIN_TITLE,
   ARCHIVE_DESCRIPTION,
   ARCHIVE_TITLE,
+  AUTHOR_OCCUPATIONS,
+  AUTHOR_SAME_AS,
   BOOKS_DESCRIPTION,
   BOOKS_TITLE,
   BRAND,
@@ -43,6 +52,12 @@ type Json = Record<string, any>;
 
 const API = (process.env.VITE_API_ORIGIN || '').replace(/\/+$/, '');
 const CONFIGURED_SITE = (process.env.SITE_URL || '').replace(/\/+$/, '');
+
+// Covers live on the API service. When the API origin is configured, vercel.ts
+// proxies /uploads/* so images are served from the site's own host instead of a
+// raw sslip.io address — same-origin images are what Google Images and social
+// crawlers expect on an official author site.
+const UPLOADS_SAME_ORIGIN = Boolean(API);
 
 let template: { html: string; at: number } | null = null;
 let bootstrap: { data: Json; at: number } | null = null;
@@ -111,7 +126,9 @@ async function resolveBookRedirect(slug: string): Promise<string | null> {
 const absolute = (site: string, url: string | null | undefined) => {
   if (!url) return null;
   try {
-    return new URL(url, url.startsWith('/api/') || url.startsWith('/uploads/') ? API : site).href;
+    const onApi =
+      url.startsWith('/api/') || (url.startsWith('/uploads/') && !UPLOADS_SAME_ORIGIN);
+    return new URL(url, onApi ? API : site).href;
   } catch {
     return null;
   }
@@ -125,6 +142,7 @@ interface Page {
   path: string;
   noIndex?: boolean;
   ogType?: string;
+  ogBook?: { author?: string; isbn?: string; releaseDate?: string; tags?: string[] };
   image?: string | null;
   schema: Json[];
   body: string;
@@ -136,9 +154,24 @@ const bookLink = (b: Json) =>
     b.shortDescription ? ` — ${esc(clip(b.shortDescription, 160))}` : ''
   }</li>`;
 
+// مفتاح الترتيب الأبجدي العربي: بيتجاهل «ال» التعريف والتشكيل ويوحّد الهمزات،
+// لأن فهرس الكتب العربي بيترتب على الحرف الأساسي مش على شكل الهمزة.
+const alphaKey = (title: string): string => {
+  const normalized = title
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/^[\s"'«»]+/, '')
+    .replace(/^(?:ال|أل|إل)\s*/, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه');
+  const first = normalized.charAt(0);
+  return /[\u0621-\u064A]/.test(first) ? first : '#';
+};
+
 const nav = `<nav aria-label="روابط الموقع"><ul>
 <li><a href="/">الرئيسية</a></li>
 <li><a href="/books">المكتبة الرقمية</a></li>
+<li><a href="/bibliography">فهرس المؤلفات</a></li>
 <li><a href="/series">السلاسل</a></li>
 <li><a href="/about">عن الكاتب</a></li>
 <li><a href="/faq">أسئلة شائعة</a></li>
@@ -167,16 +200,21 @@ async function buildPage(path: string, site: string): Promise<Page> {
   const series: Json[] = data.series || [];
 
   const social = parseJson<Record<string, string>>(settings.socialLinksJson, {});
-  const sameAs = Object.entries(social)
-    .filter(([key, val]) => {
-      if (key === 'whatsapp' || key === 'phone' || key === 'tel') return false;
-      if (typeof val !== 'string') return false;
-      const v = val.trim();
-      if (!/^https?:\/\//.test(v)) return false;
-      if (/^https?:\/\/(wa\.me|api\.whatsapp\.com)\b/i.test(v)) return false;
-      return true;
-    })
-    .map(([, val]) => val.trim());
+  const sameAs = Array.from(
+    new Set([
+      ...Object.entries(social)
+        .filter(([key, val]) => {
+          if (key === 'whatsapp' || key === 'phone' || key === 'tel') return false;
+          if (typeof val !== 'string') return false;
+          const v = val.trim();
+          if (!/^https?:\/\//.test(v)) return false;
+          if (/^https?:\/\/(wa\.me|api\.whatsapp\.com)\b/i.test(v)) return false;
+          return true;
+        })
+        .map(([, val]) => val.trim()),
+      ...AUTHOR_SAME_AS,
+    ])
+  );
 
   const portrait = absolute(site, author.portraitUrl || settings.portraitUrl);
   const person: Json = {
@@ -194,6 +232,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
     mainEntityOfPage: `${site}/about`,
     nationality: { '@type': 'Country', name: 'مصر' },
     knowsLanguage: 'ar',
+    hasOccupation: AUTHOR_OCCUPATIONS.map((name) => ({ '@type': 'Occupation', name })),
     memberOf: [
       { '@type': 'Organization', name: 'اتحاد كتاب مصر' },
       { '@type': 'Organization', name: 'المكتب الدائم للكتاب الأفريقيين والآسيويين' },
@@ -259,6 +298,26 @@ async function buildPage(path: string, site: string): Promise<Page> {
   }
 
   if (path === '/books') {
+    const countText =
+      books.length === 1
+        ? 'كتاب واحد متاح'
+        : books.length === 2
+          ? 'كتابان متاحان'
+          : books.length <= 10
+            ? `${books.length} كتب متاحة`
+            : `${books.length} كتابًا متاحًا`;
+    const groups = new Map<string, Json[]>();
+    for (const b of [...books].sort((x, y) => String(x.title).localeCompare(String(y.title), 'ar'))) {
+      const key = alphaKey(String(b.title));
+      groups.set(key, [...(groups.get(key) || []), b]);
+    }
+    const groupedBody = [...groups.entries()]
+      .sort(([a], [b]) => a.localeCompare(b, 'ar'))
+      .map(
+        ([letter, items]) =>
+          `<h3>${esc(letter)}</h3><ul>${items.map(bookLink).join('')}</ul>`
+      )
+      .join('');
     return {
       status: 200,
       title: BOOKS_TITLE,
@@ -266,17 +325,20 @@ async function buildPage(path: string, site: string): Promise<Page> {
       path: '/books',
       schema: [
         ...base,
-        ...(books.length
-          ? [
-              {
-                '@type': 'CollectionPage',
-                '@id': `${site}/books#webpage`,
-                url: `${site}/books`,
-                name: 'مؤلفات الكاتب جهاد حجاج',
-                isPartOf: { '@id': `${site}/#website` },
-                inLanguage: 'ar',
+        {
+          '@type': 'CollectionPage',
+          '@id': `${site}/books#webpage`,
+          url: `${site}/books`,
+          name: 'مؤلفات الكاتب جهاد حجاج',
+          description: BOOKS_DESCRIPTION,
+          isPartOf: { '@id': `${site}/#website` },
+          about: { '@id': `${site}/#author` },
+          inLanguage: 'ar',
+          ...(books.length
+            ? {
                 mainEntity: {
                   '@type': 'ItemList',
+                  numberOfItems: books.length,
                   itemListElement: books.map((b, i) => ({
                     '@type': 'ListItem',
                     position: i + 1,
@@ -284,20 +346,29 @@ async function buildPage(path: string, site: string): Promise<Page> {
                     name: b.title,
                   })),
                 },
-              },
-            ]
-          : []),
+              }
+            : {}),
+        },
         crumbs([['الرئيسية', '/'], ['المؤلفات', '/books']]),
       ],
-      body: `<h1>مؤلفات الكاتب جهاد حجاج</h1>${
+      body: `<h1>مؤلفات الكاتب جهاد حجاج</h1><p>هذه هي المكتبة الرقمية الرسمية للكاتب الصحفي والمفكر الإسلامي المصري جهاد محمد حجاج، وتُنشر فيها مؤلفاته تدريجيًا للقراءة أونلاين والتحميل بصيغة PDF مجانًا. المتاح الآن للقراءة والتحميل: ${countText}. الفهرس الكامل للمؤلفات الموثّقة بالمصادر ودور النشر موجود في <a href="/bibliography">فهرس المؤلفات</a>.</p>${
+        categories.length
+          ? `<p>تتوزع المؤلفات على أقسام: ${categories
+              .map((c) => esc(c.name))
+              .join('، ')}، ويمكن تصفح كل قسم من صفحته.</p>`
+          : ''
+      }${books.length ? `<h2>الكتب المتاحة الآن</h2>${groupedBody}` : '<p>لم تُنشر كتب رقمية بعد. تابع <a href="/bibliography">فهرس المؤلفات</a> للتعرف على الإصدارات الموثّقة.</p>'}${
         categories.length
           ? `<h2>أقسام المكتبة</h2><ul>${categories
-              .map((c) => `<li><a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a></li>`)
+              .map(
+                (c) =>
+                  `<li><a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a>${
+                    Number(c.bookCount) > 0 ? ` (${esc(c.bookCount)} كتاب)` : ''
+                  }</li>`
+              )
               .join('')}</ul>`
           : ''
-      }${
-        books.length ? `<ul>${books.map(bookLink).join('')}</ul>` : '<p>سيتم نشر مؤلفات الكاتب جهاد حجاج هنا قريبًا.</p>'
-      }`,
+      }<h2>عن المؤلف</h2><p>${esc(clip(author.shortBio || '', 400) || 'الكاتب جهاد محمد حجاج، كاتب صحفي ومفكر إسلامي مصري، عضو اتحاد كتاب مصر.')} <a href="/about">السيرة الكاملة</a>.</p>`,
       bootstrapData: data,
     };
   }
@@ -316,24 +387,31 @@ async function buildPage(path: string, site: string): Promise<Page> {
       (b) => (b.categories || []).some((c: Json) => c.slug === slug) || (b.categoryIds || []).includes(cat.id)
     );
     const catPath = `/category/${encodeURIComponent(slug)}`;
+    const emptyCategory = inCat.length === 0;
+    const catIntro = inCat.length
+      ? `${cat.description ? `${esc(cat.description)} ` : ''}يضم هذا القسم حاليًا ${inCat.length === 1 ? 'كتابًا واحدًا' : inCat.length === 2 ? 'كتابين' : `${inCat.length} كتب`} من مؤلفات الكاتب الصحفي والمفكر الإسلامي جهاد محمد حجاج، متاحة للقراءة أونلاين والتحميل PDF مجانًا من الموقع الرسمي.`
+      : `لم تُنشر بعد نسخ رقمية في قسم «${esc(cat.name)}». يعمل الموقع على نشر مؤلفات الكاتب جهاد محمد حجاج تدريجيًا، ويمكن الآن تصفح <a href="/books">الكتب المتاحة</a> أو <a href="/bibliography">فهرس المؤلفات الموثّق</a> بالمصادر ودور النشر.`;
     return {
       status: 200,
       title: getCategoryTitle(cat.name),
       description: getCategoryDescription(cat.name, cat.description),
       path: catPath,
+      noIndex: emptyCategory,
       schema: [
         ...base,
-        ...(inCat.length
-          ? [
-              {
-                '@type': 'CollectionPage',
-                '@id': `${site}${catPath}#webpage`,
-                url: `${site}${catPath}`,
-                name: cat.name,
-                isPartOf: { '@id': `${site}/#website` },
-                inLanguage: 'ar',
+        {
+          '@type': 'CollectionPage',
+          '@id': `${site}${catPath}#webpage`,
+          url: `${site}${catPath}`,
+          name: cat.name,
+          isPartOf: { '@id': `${site}/#website` },
+          about: { '@id': `${site}/#author` },
+          inLanguage: 'ar',
+          ...(inCat.length
+            ? {
                 mainEntity: {
                   '@type': 'ItemList',
+                  numberOfItems: inCat.length,
                   itemListElement: inCat.map((b, i) => ({
                     '@type': 'ListItem',
                     position: i + 1,
@@ -341,13 +419,15 @@ async function buildPage(path: string, site: string): Promise<Page> {
                     name: b.title,
                   })),
                 },
-              },
-            ]
-          : []),
+              }
+            : {}),
+        },
         crumbs([['الرئيسية', '/'], ['المؤلفات', '/books'], [cat.name, catPath]]),
       ],
-      body: `<h1>${esc(cat.name)}</h1>${cat.description ? `<p>${esc(cat.description)}</p>` : ''}${
-        inCat.length ? `<ul>${inCat.map(bookLink).join('')}</ul>` : ''
+      body: `<h1>${esc(cat.name)}</h1><p>${catIntro}</p>${
+        inCat.length
+          ? `<h2>كتب قسم ${esc(cat.name)}</h2><ul>${inCat.map(bookLink).join('')}</ul><p><a href="/bibliography">فهرس كل مؤلفات الكاتب</a></p>`
+          : ''
       }`,
       bootstrapData: data,
     };
@@ -384,6 +464,45 @@ async function buildPage(path: string, site: string): Promise<Page> {
     const metaDesc = getBookDescription(b.title, b.seoDescription, b.shortDescription);
     const schemaDesc = b.seoDescription || b.shortDescription || b.fullDescription || metaDesc;
     const cats: Json[] = b.categories || [];
+    const heading = formatBookHeading(b.title);
+    const paragraphs = String(b.fullDescription || b.shortDescription || '')
+      .split(/\n+/)
+      .map((p) => p.replace(/\s+/g, ' ').trim())
+      .filter((p) => p.length > 0);
+    const related = books
+      .filter((item) => item.slug !== slug)
+      .sort((x, y) => {
+        const score = (cand: Json) =>
+          (cand.categories || []).some((cc: Json) => cats.some((bc) => bc.id === cc.id)) ||
+          (cand.seriesLinks || []).some((cs: Json) =>
+            ((b.seriesLinks || []) as Json[]).some((bs) => bs.seriesId === cs.seriesId)
+          )
+            ? 1
+            : 0;
+        return score(y) - score(x);
+      })
+      .slice(0, 6);
+    const facts: Array<[string, string]> = [
+      ['المؤلف', '<a href="/about">الكاتب جهاد محمد حجاج</a>'],
+      ...(b.publisher ? [['الناشر', esc(b.publisher)] as [string, string]] : []),
+      ...(b.publicationYear ? [['سنة النشر', esc(b.publicationYear)] as [string, string]] : []),
+      ...(b.pageCount ? [['عدد الصفحات', `${esc(b.pageCount)} صفحة`] as [string, string]] : []),
+      ...(b.isbn ? [['ISBN', esc(b.isbn)] as [string, string]] : []),
+      ...(cats.length
+        ? [
+            [
+              'التصنيف',
+              cats.map((c) => `<a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a>`).join('، '),
+            ] as [string, string],
+          ]
+        : []),
+      ['اللغة', 'العربية'],
+      ['الصيغة', 'كتاب رقمي — قراءة أونلاين وتحميل PDF'],
+    ];
+    const availability =
+      b.allowReading || b.allowDownload
+        ? `النسخة الرقمية الرسمية من «${esc(b.title)}» متاحة على الموقع الرسمي للكاتب${b.allowReading ? ' للقراءة أونلاين' : ''}${b.allowReading && b.allowDownload ? ' و' : ''}${b.allowDownload ? 'للتحميل بصيغة PDF مجانًا' : ''}. النسخة من إصدار ${esc(b.publisher || 'الكاتب')}${b.publicationYear ? ` سنة ${esc(b.publicationYear)}` : ''}.`
+        : `هذه صفحة التعريف الرسمية بكتاب «${esc(b.title)}» للكاتب جهاد محمد حجاج.`;
     const seriesParts = ((b.seriesLinks || []) as Json[])
       .filter((l) => l.seriesTitle && l.seriesSlug)
       .map((l) => ({
@@ -399,22 +518,35 @@ async function buildPage(path: string, site: string): Promise<Page> {
       ...(b.subtitle ? { alternativeHeadline: b.subtitle } : {}),
       author: { '@id': `${site}/#author` },
       url: `${site}${url}`,
+      mainEntityOfPage: `${site}${url}`,
       inLanguage: 'ar',
       bookFormat: 'https://schema.org/EBook',
-      description: clip(schemaDesc, 500),
+      description: clip(schemaDesc, 900),
       ...(b.isbn ? { isbn: b.isbn } : {}),
       ...(b.pageCount ? { numberOfPages: b.pageCount } : {}),
       ...(b.publisher ? { publisher: { '@type': 'Organization', name: b.publisher } } : {}),
-      ...(b.publicationYear ? { datePublished: String(b.publicationYear) } : {}),
-      ...(cover ? { image: cover } : {}),
-      ...(b.keywords ? { keywords: b.keywords } : {}),
+      ...(b.publicationYear
+        ? { datePublished: String(b.publicationYear), copyrightYear: b.publicationYear }
+        : {}),
+      ...(b.publicationYear ? { copyrightHolder: { '@id': `${site}/#author` } } : {}),
+      ...(cover ? { image: cover, thumbnailUrl: cover } : {}),
+      ...(b.keywords
+        ? {
+            keywords: String(b.keywords)
+              .split(/[-،,\n]/)
+              .map((k) => k.trim())
+              .filter(Boolean)
+              .slice(0, 12)
+              .join('، '),
+          }
+        : {}),
       ...(cats.length ? { genre: cats.map((c) => c.name) } : {}),
+      ...(b.allowReading || b.allowDownload ? { isAccessibleForFree: true } : {}),
       ...(seriesParts.length === 1
         ? { isPartOf: seriesParts[0] }
         : seriesParts.length > 1
           ? { isPartOf: seriesParts }
           : {}),
-      ...(b.allowReading || b.allowDownload ? { isAccessibleForFree: true } : {}),
     };
     return {
       status: 200,
@@ -422,19 +554,50 @@ async function buildPage(path: string, site: string): Promise<Page> {
       description: metaDesc,
       path: url,
       ogType: 'book',
+      ogBook: {
+        author: `${site}/about`,
+        ...(b.isbn ? { isbn: b.isbn } : {}),
+        ...(b.publicationYear ? { releaseDate: String(b.publicationYear) } : {}),
+        tags: [...cats.map((c) => c.name), 'كتب إسلامية', 'تحميل PDF'].slice(0, 6),
+      },
       image: cover,
-      schema: [...base, bookSchema, crumbs([['الرئيسية', '/'], ['المؤلفات', '/books'], [b.title, url]])],
-      body: `<h1>${esc(formatBookHeading(b.title))}</h1>${b.subtitle ? `<p>${esc(b.subtitle)}</p>` : ''}<p>تأليف: <a href="/about">الكاتب جهاد محمد حجاج</a></p>${
-        cover ? `<img src="${esc(cover)}" alt="غلاف كتاب ${esc(b.title)}" width="300" />` : ''
-      }<p>${esc(b.fullDescription || b.shortDescription || '')}</p><ul>${[
-        b.publisher && `<li>الناشر: ${esc(b.publisher)}</li>`,
-        b.publicationYear && `<li>سنة النشر: ${esc(b.publicationYear)}</li>`,
-        b.pageCount && `<li>عدد الصفحات: ${esc(b.pageCount)}</li>`,
-        b.isbn && `<li>ISBN: ${esc(b.isbn)}</li>`,
-        ...cats.map((c) => `<li>القسم: <a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a></li>`),
-      ]
-        .filter(Boolean)
-        .join('')}</ul>`,
+      schema: [
+        ...base,
+        bookSchema,
+        {
+          '@type': 'WebPage',
+          '@id': `${site}${url}#webpage`,
+          url: `${site}${url}`,
+          name: heading,
+          description: metaDesc,
+          isPartOf: { '@id': `${site}/#website` },
+          about: { '@id': `${site}${url}#book` },
+          mainEntity: { '@id': `${site}${url}#book` },
+          inLanguage: 'ar',
+          ...(b.updatedAt ? { dateModified: String(b.updatedAt) } : {}),
+          primaryImageOfPage: cover ? { '@type': 'ImageObject', url: cover } : undefined,
+        },
+        crumbs([['الرئيسية', '/'], ['المؤلفات', '/books'], [b.title, url]]),
+      ],
+      body: `<article><h1>${esc(heading)}</h1>${
+        b.subtitle ? `<p>${esc(b.subtitle)}</p>` : ''
+      }<p>تأليف: <a href="/about">الكاتب جهاد محمد حجاج</a>${
+        cats.length
+          ? ` — ${cats
+              .map((c) => `<a href="/category/${encodeURIComponent(c.slug)}">${esc(c.name)}</a>`)
+              .join('، ')}`
+          : ''
+      }</p>${cover ? `<img src="${esc(cover)}" alt="غلاف كتاب ${esc(b.title)} — الكاتب جهاد حجاج" width="300" height="400" />` : ''}${
+        paragraphs.length ? `<h2>عن كتاب ${esc(b.title)}</h2>${paragraphs.map((p) => `<p>${esc(p)}</p>`).join('')}` : ''
+      }<h2>بيانات الكتاب</h2><table><tbody>${facts
+        .map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`)
+        .join('')}</tbody></table><h2>القراءة والتحميل</h2><p>${availability}</p><p><a href="/books">تصفح كل مؤلفات الكاتب</a> · <a href="/bibliography">فهرس المؤلفات الموثّق</a></p><h2>عن المؤلف</h2><p>${esc(
+        clip(author.shortBio || 'جهاد محمد حجاج كاتب صحفي ومفكر إسلامي مصري، عضو اتحاد كتاب مصر، صدر له أكثر من مائتي كتاب في السيرة النبوية والتاريخ الإسلامي والعلوم الشرعية.', 420)
+      )} <a href="/about">اقرأ السيرة الكاملة للكاتب جهاد حجاج</a>.</p><h2>كتب أخرى للكاتب</h2>${
+        related.length
+          ? `<ul>${related.map(bookLink).join('')}</ul>`
+          : `<p>تُنشر بقية مؤلفات الكاتب على الموقع تدريجيًا. يمكنك الآن <a href="/books">تصفح المكتبة الرقمية</a>، أو الاطلاع على <a href="/bibliography">فهرس المؤلفات الموثّق بالمصادر ودور النشر</a>، أو <a href="/faq">الأسئلة الشائعة عن الكاتب</a>.</p>`
+      }</article>`,
       bootstrapData: data,
     };
   }
@@ -445,6 +608,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
       title: SERIES_LIST_TITLE,
       description: SERIES_LIST_DESCRIPTION,
       path: '/series',
+      noIndex: series.length === 0,
       schema: [
         ...base,
         ...(series.length
@@ -455,6 +619,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
                 url: `${site}/series`,
                 name: 'سلاسل المؤلفات',
                 isPartOf: { '@id': `${site}/#website` },
+                about: { '@id': `${site}/#author` },
                 inLanguage: 'ar',
                 mainEntity: {
                   '@type': 'ItemList',
@@ -472,8 +637,10 @@ async function buildPage(path: string, site: string): Promise<Page> {
       ],
       body: `<h1>سلاسل المؤلفات</h1>${
         series.length
-          ? `<ul>${series.map((s) => `<li><a href="/series/${encodeURIComponent(s.slug)}">${esc(s.title)}</a></li>`).join('')}</ul>`
-          : '<p>ستظهر سلاسل مؤلفات الكاتب هنا فور نشرها.</p>'
+          ? `<p>مجموعات وموسوعات الكاتب جهاد محمد حجاج مرتبة حسب السلسلة والجزء.</p><ul>${series
+              .map((s) => `<li><a href="/series/${encodeURIComponent(s.slug)}">${esc(s.title)}</a></li>`)
+              .join('')}</ul>`
+          : `<p>لم تُنشر بعد سلاسل رقمية على الموقع. يمكنك تصفح <a href="/books">الكتب المتاحة</a> أو <a href="/bibliography">فهرس المؤلفات الموثّق</a>.</p>`
       }`,
       bootstrapData: data,
     };
@@ -496,6 +663,7 @@ async function buildPage(path: string, site: string): Promise<Page> {
       title: getSeriesTitle(s.title),
       description: getSeriesDescription(s.title, s.description),
       path: url,
+      noIndex: inSeries.length === 0,
       image: absolute(site, s.coverUrl),
       schema: [
         ...base,
@@ -510,11 +678,88 @@ async function buildPage(path: string, site: string): Promise<Page> {
         crumbs([['الرئيسية', '/'], ['السلاسل', '/series'], [s.title, url]]),
       ],
       body: `<h1>سلسلة ${esc(s.title)}</h1>${s.description ? `<p>${esc(s.description)}</p>` : ''}${
-        inSeries.length ? `<ul>${inSeries.map(bookLink).join('')}</ul>` : ''
+        inSeries.length
+          ? `<h2>أجزاء السلسلة</h2><ul>${inSeries.map(bookLink).join('')}</ul>`
+          : `<p>لم تُنشر بعد أجزاء رقمية من هذه السلسلة. تصفح <a href="/books">الكتب المتاحة</a> أو <a href="/bibliography">فهرس المؤلفات</a>.</p>`
       }`,
       bootstrapData: data,
     };
   }
+
+  if (path === '/bibliography') {
+    const sorted = [...BIBLIOGRAPHY_ENTRIES].sort((x, y) => {
+      const xy = Number(x.year || 9999);
+      const yy = Number(y.year || 9999);
+      return xy - yy || x.title.localeCompare(y.title, 'ar');
+    });
+    const rows = sorted
+      .map((entry) => {
+        const titleCell = entry.slug
+          ? `<a href="/book/${encodeURIComponent(entry.slug)}">${esc(entry.title)}</a>`
+          : esc(entry.title);
+        const sources = entry.sources
+          .map((s) => `<a href="${esc(s.url)}" rel="nofollow noopener">${esc(s.label)}</a>`)
+          .join('، ');
+        return `<tr><td>${titleCell}${entry.subtitle ? `<br /><small>${esc(entry.subtitle)}</small>` : ''}${
+          entry.note ? `<br /><small>${esc(entry.note)}</small>` : ''
+        }</td><td>${esc(entry.publisher || '—')}</td><td>${esc(entry.year || '—')}</td><td>${esc(
+          entry.pages || '—'
+        )}</td><td>${sources || '—'}</td><td>${
+          entry.slug ? '<a href="/books">متاح للقراءة والتحميل</a>' : 'غير منشور رقميًا بعد'
+        }</td></tr>`;
+      })
+      .join('');
+    const bibliographySchema: Json = {
+      '@type': 'ItemList',
+      '@id': `${site}/bibliography#list`,
+      name: 'فهرس مؤلفات الكاتب جهاد حجاج',
+      numberOfItems: sorted.length,
+      itemListElement: sorted.map((entry, i) => ({
+        '@type': 'ListItem',
+        position: i + 1,
+        item: {
+          '@type': 'Book',
+          name: entry.title,
+          author: { '@id': `${site}/#author` },
+          inLanguage: 'ar',
+          ...(entry.publisher ? { publisher: { '@type': 'Organization', name: entry.publisher } } : {}),
+          ...(entry.year ? { datePublished: entry.year } : {}),
+          ...(entry.pages ? { numberOfPages: Number(entry.pages) } : {}),
+          ...(entry.slug ? { url: `${site}/book/${encodeURIComponent(entry.slug)}` } : {}),
+        },
+      })),
+    };
+    return {
+      status: 200,
+      title: BIBLIOGRAPHY_TITLE,
+      description: BIBLIOGRAPHY_DESCRIPTION,
+      path: '/bibliography',
+      image: portrait,
+      schema: [
+        ...base,
+        {
+          '@type': 'WebPage',
+          '@id': `${site}/bibliography#webpage`,
+          url: `${site}/bibliography`,
+          name: BIBLIOGRAPHY_TITLE,
+          description: BIBLIOGRAPHY_DESCRIPTION,
+          isPartOf: { '@id': `${site}/#website` },
+          about: { '@id': `${site}/#author` },
+          mainEntity: { '@id': `${site}/bibliography#list` },
+          inLanguage: 'ar',
+        },
+        bibliographySchema,
+        crumbs([['الرئيسية', '/'], ['فهرس المؤلفات', '/bibliography']]),
+      ],
+      body: `<article><h1>فهرس مؤلفات الكاتب جهاد حجاج</h1><p>${esc(
+        BIBLIOGRAPHY_INTRO
+      )}</p><h2>قائمة المؤلفات الموثّقة (${sorted.length} عنوانًا)</h2><table><thead><tr><th scope="col">العنوان</th><th scope="col">الناشر</th><th scope="col">السنة</th><th scope="col">الصفحات</th><th scope="col">المصدر</th><th scope="col">الإتاحة</th></tr></thead><tbody>${rows}</tbody></table><h2>المنهجية والمصادر</h2><p>${esc(
+        BIBLIOGRAPHY_METHOD
+      )}</p><h2>الكتب المتاحة على الموقع</h2><p>الكتب التي اكتملت رقمنتها متاحة في <a href="/books">المكتبة الرقمية</a> للقراءة أونلاين والتحميل PDF مجانًا. للتعرف على الكاتب وسيرته، اقرأ <a href="/about">سيرة الكاتب جهاد محمد حجاج</a>، وللأسئلة المتكررة راجع <a href="/faq">الأسئلة الشائعة</a>.</p></article>`,
+      bootstrapData: data,
+    };
+  }
+
 
   if (path === '/about') {
     const milestones = parseJson<Array<Json>>(author.milestonesJson, []);
@@ -656,8 +901,10 @@ function render(html: string, page: Page, site: string): string {
   const head = [
     `<title>${esc(page.title)}</title>`,
     `<meta name="description" content="${esc(page.description)}" />`,
+    `<meta name="author" content="جهاد محمد حجاج" />`,
     `<meta name="robots" content="${page.noIndex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1'}" />`,
     page.noIndex ? '' : `<link rel="canonical" href="${esc(url)}" />`,
+    ...AUTHOR_SAME_AS.map((sameAsUrl) => `<link rel="me" href="${esc(sameAsUrl)}" />`),
     `<meta property="og:site_name" content="${esc(BRAND)}" />`,
     `<meta property="og:locale" content="ar_EG" />`,
     `<meta property="og:type" content="${esc(page.ogType || 'website')}" />`,
@@ -666,6 +913,18 @@ function render(html: string, page: Page, site: string): string {
     `<meta property="og:url" content="${esc(url)}" />`,
     `<meta property="og:image" content="${esc(image)}" />`,
     `<meta property="og:image:alt" content="${esc(page.title)}" />`,
+    ...(page.ogBook
+      ? [
+          page.ogBook.author ? `<meta property="book:author" content="${esc(page.ogBook.author)}" />` : '',
+          page.ogBook.isbn ? `<meta property="book:isbn" content="${esc(page.ogBook.isbn)}" />` : '',
+          page.ogBook.releaseDate
+            ? `<meta property="book:release_date" content="${esc(page.ogBook.releaseDate)}" />`
+            : '',
+          ...(page.ogBook.tags || []).map(
+            (tag) => `<meta property="book:tag" content="${esc(tag)}" />`
+          ),
+        ]
+      : []),
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${esc(page.title)}" />`,
     `<meta name="twitter:description" content="${esc(page.description)}" />`,

@@ -2,6 +2,7 @@ export type PublicRoute =
   | { page: 'home' }
   | { page: 'books'; categorySlug?: string; search?: string }
   | { page: 'book_detail'; slug: string }
+  | { page: 'bibliography' }
   | { page: 'series_list' }
   | { page: 'series_detail'; slug: string }
   | { page: 'about' }
@@ -30,6 +31,9 @@ export function parsePathnameToRoute(pathname: string): {
   }
   if (clean === '/books') {
     return { isAdmin: false, publicRoute: { page: 'books' } };
+  }
+  if (clean === '/bibliography') {
+    return { isAdmin: false, publicRoute: { page: 'bibliography' } };
   }
   const categoryMatch = clean.match(/^\/category\/([^/]+)$/);
   if (categoryMatch) {
@@ -71,6 +75,8 @@ export function routeToPathname(route: PublicRoute): string {
         : '/books';
     case 'book_detail':
       return `/book/${encodeURIComponent(route.slug)}`;
+    case 'bibliography':
+      return '/bibliography';
     case 'series_list':
       return '/series';
     case 'series_detail':

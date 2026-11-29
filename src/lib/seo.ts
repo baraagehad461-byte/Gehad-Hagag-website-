@@ -1,5 +1,17 @@
 export const BRAND = 'الكاتب جهاد حجاج';
 
+// صفحات المؤلف الحقيقية على Goodreads. الكاتب عنده أكتر من صفحة مؤلف مكرّرة
+// هناك، وربطهم كلهم في sameAs هو الإشارة اللي بتقول لجوجل إنهم نفس الشخص —
+// وده مفتاح فصل الكيان عن الشخصيات التانية اللي بنفس الاسم.
+export const AUTHOR_SAME_AS = [
+  'https://www.goodreads.com/author/show/17093433',
+  'https://www.goodreads.com/author/show/15092006',
+  'https://www.goodreads.com/author/show/45066874',
+  'https://archive.org/details/AAskZad-1167204',
+];
+
+export const AUTHOR_OCCUPATIONS = ['كاتب', 'صحفي', 'باحث إسلامي'];
+
 export const HOME_TITLE = 'جهاد حجاج | الكاتب جهاد محمد حجاج — الموقع الرسمي';
 export const HOME_DESCRIPTION =
   'الموقع الرسمي للكاتب الصحفي والمفكر الإسلامي المصري جهاد محمد حجاج (مواليد 1967)، عضو اتحاد كتاب مصر وصاحب أكثر من مائتي كتاب للقراءة والتحميل.';
@@ -8,9 +20,9 @@ export const ABOUT_TITLE = 'سيرة الكاتب جهاد محمد حجاج';
 export const ABOUT_DESCRIPTION =
   'من هو جهاد حجاج؟ كاتب صحفي ومفكر إسلامي مصري، مواليد 24 نوفمبر 1967، عضو اتحاد كتاب مصر والكتاب الأفريقيين والآسيويين، صدر أول كتبه «القدس تاج العرب» عام 2000.';
 
-export const BOOKS_TITLE = 'مؤلفات الكاتب جهاد حجاج — كتب للقراءة والتحميل';
+export const BOOKS_TITLE = 'مؤلفات الكاتب جهاد حجاج — قراءة وتحميل PDF';
 export const BOOKS_DESCRIPTION =
-  'فهرس مؤلفات الكاتب جهاد محمد حجاج: أكثر من مائتي كتاب في السيرة النبوية وقصص الأنبياء والتاريخ الإسلامي والطب النبوي — تصفح حسب القسم أو السلسلة.';
+  'المكتبة الرقمية الرسمية للكاتب الصحفي والمفكر الإسلامي المصري جهاد محمد حجاج: الكتب المتاحة للقراءة أونلاين والتحميل PDF مجانًا، مرتبة حسب القسم والسلسلة، مع فهرس مؤلفاته الموثّق بالمصادر.';
 
 export const FAQ_TITLE = 'الأسئلة الشائعة عن الكاتب جهاد حجاج';
 export const FAQ_DESCRIPTION =
@@ -79,7 +91,15 @@ export function getBookDescription(
   const seo = (seoDescription || '').replace(/\s+/g, ' ').trim();
   if (seo) return clipText(seo, 160);
   const short = (shortDescription || '').replace(/\s+/g, ' ').trim();
-  if (short) return clipText(short, 160);
+  if (short) {
+    // النبذة القصيرة لوحدها مش بتقول لمين الكتاب ولا إنه متاح PDF، والاتنين
+    // داخلين في أغلب استعلامات البحث عن الكتب. لو النبذة طويلة بتحتفظ بيها.
+    if (short.length >= 115) return clipText(short, 160);
+    return clipText(
+      `${short} — كتاب «${title.trim()}» للكاتب جهاد محمد حجاج، للقراءة أونلاين والتحميل PDF مجانًا.`,
+      160
+    );
+  }
   return clipText(
     `كتاب «${title.trim()}» للكاتب جهاد محمد حجاج — النسخة الرسمية من موقع الكاتب، للقراءة أونلاين والتحميل PDF مجانًا.`,
     160
