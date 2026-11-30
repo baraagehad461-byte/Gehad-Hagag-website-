@@ -21,6 +21,9 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS}
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?set FIREBASE_PROJECT_ID}
       INITIAL_SUPER_ADMIN_EMAIL: ${INITIAL_SUPER_ADMIN_EMAIL:?set INITIAL_SUPER_ADMIN_EMAIL}
+      MCP_SERVICE_TOKEN: ${MCP_SERVICE_TOKEN:-}
+      MCP_SERVICE_ROLE: ${MCP_SERVICE_ROLE:-admin}
+      MCP_SERVICE_EMAIL: ${MCP_SERVICE_EMAIL:-mcp@gehadhagag.com}
     volumes:
       - postgres:/var/lib/postgresql/data
       - uploads:/var/lib/gehad/uploads

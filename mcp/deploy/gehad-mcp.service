@@ -1,0 +1,24 @@
+[Unit]
+Description=Gehad Hagag MCP server (Streamable HTTP)
+Documentation=https://github.com/baraagehad461-byte/Gehad-Hagag-website-/blob/main/docs/MCP-OWNER-GUIDE-AR.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/srv/gehad-mcp
+EnvironmentFile=/srv/gehad-mcp/.env
+ExecStart=/usr/bin/node /srv/gehad-mcp/dist/index.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/srv/gehad-mcp
+
+[Install]
+WantedBy=multi-user.target
