@@ -213,6 +213,7 @@ function fullBook(book: AdminBook, overview: AdminOverview) {
     .filter(Boolean);
   return {
     ...book,
+    deleted: Boolean(book.deletedAt),
     coverAbsoluteUrl: publicAssetUrl(book.coverUrl),
     categories: categoryTitles,
     series: seriesTitles,
