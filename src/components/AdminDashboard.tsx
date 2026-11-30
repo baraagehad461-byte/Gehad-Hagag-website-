@@ -1,3 +1,4 @@
+import { assetUrl, backendFetch } from '../lib/backend.ts';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -66,6 +67,8 @@ export type AdminTab =
 interface AdminDashboardProps {
   currentUser: AdminUserItem | null;
   authLoading: boolean;
+  authError: string | null;
+  pdfError: string | null;
   authToken: string | null;
   onLoginGoogle: () => Promise<void>;
   onLogout: () => Promise<void>;
@@ -77,6 +80,8 @@ interface AdminDashboardProps {
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentUser,
   authLoading,
+  authError,
+  pdfError,
   authToken,
   onLoginGoogle,
   onLogout,
@@ -157,6 +162,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'super_admin' | 'admin' | 'editor'>('editor');
 
+  useEffect(() => {
+    if (pdfError) setToast({ type: 'error', text: pdfError });
+  }, [pdfError]);
+
   const showNotice = (text: string, type: 'success' | 'error' = 'success') => {
     setToast({ text, type });
     setTimeout(() => setToast(null), 4000);
@@ -172,7 +181,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!(options.body instanceof FormData) && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
     }
-    const res = await fetch(url, { ...options, headers });
+    const res = await backendFetch(url, { ...options, headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.error || 'حدث خطأ أثناء تنفيذ الطلب.');
@@ -474,7 +483,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const headers: Record<string, string> = {};
       if (authToken) headers.Authorization = `Bearer ${authToken}`;
-      const res = await fetch('/api/admin/backup/export', { headers });
+      const res = await backendFetch('/api/admin/backup/export', { headers });
       if (!res.ok) throw new Error('تعذر تحميل النسخة الاحتياطية.');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -533,6 +542,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <p className="text-xs text-[#5C5D57] leading-relaxed mb-6">
             هذه اللوحة مخصصة لإدارة الموقع الرسمي والمكتبة الرقمية الخاصة بـ الكاتب جهاد{'\u00A0'}حجاج. يرجى تسجيل الدخول بحساب الإدارة المعتمد.
           </p>
+
+          {authError && <p role="alert" className="mb-4 text-sm text-red-800">{authError}</p>}
 
           <button
             type="button"
@@ -593,7 +604,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const publishedCount = activeBooks.filter((b) => b.status === 'published').length;
   const draftCount = activeBooks.filter((b) => b.status === 'draft').length;
 
-  const navItems: Array<{ id: AdminTab; label: string; icon: any; superOnly?: boolean }> = [
+  const navItems: Array<{ id: AdminTab; label: string; icon: any; minRole?: 'admin' | 'super_admin' }> = [
     { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard },
     { id: 'books', label: 'إدارة الكتب والرفع', icon: BookOpen },
     { id: 'categories', label: 'إدارة التصنيفات', icon: FolderTree },
@@ -602,8 +613,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'homepage', label: 'الرئيسية والإعدادات', icon: Settings },
     { id: 'biography', label: 'السيرة الذاتية للكاتب', icon: FileText },
     { id: 'articles', label: 'الأرشيف الصحفي (خاص)', icon: Archive },
-    { id: 'newsletter', label: 'القائمة البريدية', icon: Mail },
-    { id: 'users', label: 'المديرون والنسخ والدليل', icon: Users },
+    { id: 'newsletter', label: 'القائمة البريدية', icon: Mail, minRole: 'admin' },
+    { id: 'users', label: 'المديرون والنسخ والدليل', icon: Users, minRole: 'super_admin' },
   ];
 
   return (
@@ -653,7 +664,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <nav className="p-2 space-y-1">
-            {navItems.map((item) => {
+            {navItems.filter((item) => !item.minRole || currentUser.role === 'super_admin' || currentUser.role === item.minRole).map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               return (
@@ -1182,7 +1193,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {editingBook.coverUrl && (
                           <div className="aspect-[3/4] w-32 mx-auto border border-[#DDD5C4] overflow-hidden rounded-sm">
                             <img
-                              src={editingBook.coverUrl}
+                              src={assetUrl(editingBook.coverUrl)}
                               alt="معاينة الغلاف"
                               className="w-full h-full object-cover"
                             />
@@ -2657,7 +2668,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="w-24 h-32 bg-[#193D33] rounded-sm overflow-hidden flex items-center justify-center text-[#D4BE94] text-xs text-center p-2">
                   {profileForm.portraitUrl ? (
                     <img
-                      src={profileForm.portraitUrl}
+                      src={assetUrl(profileForm.portraitUrl)}
                       alt="الصورة الشخصية"
                       className="w-full h-full object-cover"
                     />
@@ -2996,7 +3007,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* ==================== TAB 8.5: NEWSLETTER SUBSCRIBERS ==================== */}
-          {activeTab === 'newsletter' && (
+          {activeTab === 'newsletter' && currentUser.role !== 'editor' && (
             <div className="space-y-6">
               <div className="bg-[#FAF7F0] border border-[#DDD5C4] p-6 rounded-sm flex flex-wrap items-center justify-between gap-4">
                 <div>
@@ -3012,7 +3023,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     type="button"
                     onClick={async () => {
                       try {
-                        const res = await fetch('/api/admin/newsletter/export', {
+                        const res = await backendFetch('/api/admin/newsletter/export', {
                           headers: { Authorization: `Bearer ${authToken}` },
                         });
                         if (!res.ok) throw new Error('تعذر تصدير القائمة.');
@@ -3155,7 +3166,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* ==================== TAB 9: MULTI-ADMIN RBAC, BACKUP & OWNER GUIDE ==================== */}
-          {activeTab === 'users' && (
+          {activeTab === 'users' && currentUser.role === 'super_admin' && (
             <div className="space-y-6">
               {/* Database Backup & Permanent Data Preservation Box */}
               <div className="bg-[#FAF7F0] border border-[#DDD5C4] p-6 rounded-sm flex flex-wrap items-center justify-between gap-4">

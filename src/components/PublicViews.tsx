@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import { assetUrl, backendFetch } from '../lib/backend.ts';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Download,
@@ -35,7 +36,6 @@ import {
 } from '../types/cms.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { BookCard } from './BookCard.tsx';
-import { matchesArabicSearch } from '../lib/arabic-utils.ts';
 
 export type PublicRoute =
   | { page: 'home' }
@@ -59,6 +59,9 @@ interface PublicLayoutProps {
   series: SeriesItem[];
   books: BookItem[];
   articles: ArticleItem[];
+  detailBook: BookItem | null;
+  detailLoading: boolean;
+  detailError: string | null;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   isAdminLoggedIn: boolean;
@@ -76,6 +79,9 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
   series,
   books,
   articles,
+  detailBook,
+  detailLoading,
+  detailError,
   darkMode,
   onToggleDarkMode,
   isAdminLoggedIn,
@@ -121,7 +127,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
     setNewsletterLoading(true);
     setNewsletterFeedback(null);
     try {
-      const res = await fetch('/api/public/newsletter/subscribe', {
+      const res = await backendFetch('/api/public/newsletter/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -219,6 +225,44 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
       .slice(0, 8);
   }, [books]);
 
+  const activeSearch = route.page === 'books' ? searchQuery.trim() : '';
+  const [searchResult, setSearchResult] = useState<{
+    query: string;
+    ids: Set<number> | null;
+  } | null>(null);
+  const currentSearchResult = searchResult?.query === activeSearch ? searchResult : null;
+  const searchPending = Boolean(activeSearch && !currentSearchResult);
+  const searchFailed = currentSearchResult?.ids === null;
+
+  useEffect(() => {
+    if (!activeSearch) {
+      setSearchResult(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: activeSearch });
+        const response = await backendFetch(`/api/public/books?${params}`, { signal: controller.signal });
+        if (!response.ok) throw new Error('Book search failed');
+        const { bookIds } = (await response.json()) as { bookIds: number[] };
+        if (!controller.signal.aborted) {
+          setSearchResult({ query: activeSearch, ids: new Set(bookIds) });
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSearchResult({ query: activeSearch, ids: null });
+        }
+      }
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeSearch, books]);
+
   const filteredBooks = useMemo(() => {
     let list = [...books];
 
@@ -234,20 +278,8 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
       );
     }
 
-    if (searchQuery.trim()) {
-      list = list.filter((b) =>
-        matchesArabicSearch(searchQuery, [
-          b.title,
-          b.subtitle,
-          b.shortDescription,
-          b.fullDescription,
-          b.keywords,
-          b.publisher,
-          b.publicationYear,
-          ...(b.categories?.map((c) => c.name) || []),
-          ...(b.seriesLinks?.map((s) => s.seriesTitle) || []),
-        ])
-      );
+    if (activeSearch) {
+      list = list.filter((book) => currentSearchResult?.ids?.has(book.id));
     }
 
     list.sort((a, b) => {
@@ -273,7 +305,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
     });
 
     return list;
-  }, [books, selectedCategorySlug, selectedSeriesSlug, searchQuery, sortBy]);
+  }, [books, selectedCategorySlug, selectedSeriesSlug, activeSearch, currentSearchResult, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredBooks.length / BOOKS_PER_PAGE));
   const paginatedBooks = filteredBooks.slice(
@@ -575,7 +607,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                               {portraitSource ? (
                                 <div className="relative flex-1 min-h-[300px] overflow-hidden rounded-sm border border-[#B2945D]/30">
                                   <img
-                                    src={portraitSource}
+                                    src={assetUrl(portraitSource)}
                                     alt="الكاتب جهاد حجاج"
                                     referrerPolicy="no-referrer"
                                     className="w-full h-full object-cover"
@@ -1019,7 +1051,11 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
 
             {/* Results Summary */}
             <div className="flex items-center justify-between text-xs text-[#5C5D57] dark:text-[#A6A8A0] mb-6 tabular-nums">
-              <span>إجمالي النتائج المطابقة: {filteredBooks.length} كتاب</span>
+              <span role="status">
+                {searchPending ? 'جاري البحث في الكتب…'
+                  : searchFailed ? 'تعذر البحث في الكتب. جرّب تاني.'
+                  : `إجمالي النتائج المطابقة: ${filteredBooks.length} كتاب`}
+              </span>
               {(searchQuery || selectedCategorySlug !== 'all' || selectedSeriesSlug !== 'all') && (
                 <button
                   type="button"
@@ -1037,7 +1073,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
             </div>
 
             {/* Books Grid or Empty State */}
-            {paginatedBooks.length > 0 ? (
+            {searchPending || searchFailed ? null : paginatedBooks.length > 0 ? (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                   {paginatedBooks.map((book) => (
@@ -1119,8 +1155,43 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
 
         {/* ==================== 3. INDIVIDUAL BOOK PAGE (/book/:slug) ==================== */}
         {route.page === 'book_detail' && (() => {
-          const book = books.find((b) => b.slug === route.slug);
+          const listedBook = books.find((b) => b.slug === route.slug);
+          const book =
+            detailBook && detailBook.slug === route.slug ? detailBook : listedBook;
+
+          // The detail API is authoritative: a 404 means the book is no longer
+          // published or was deleted after the (cached) listing was produced.
+          if (detailError === 'not_found') {
+            return (
+              <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+                <h1 className="font-editorial text-3xl font-bold mb-3">
+                  الكتاب المطلوب غير متوفر
+                </h1>
+                <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0] mb-6">
+                  قد يكون الرابط قد تغيّر أو أن الكتاب لم يعد منشوراً حالياً.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ page: 'books' })}
+                  className="px-5 py-2.5 text-xs font-medium bg-[#193D33] text-[#F5F0E6] rounded-sm"
+                >
+                  العودة إلى المكتبة الرقمية
+                </button>
+              </div>
+            );
+          }
+
           if (!book) {
+            if (detailLoading) {
+              return (
+                <div className="max-w-3xl mx-auto px-4 py-24 flex flex-col items-center justify-center text-center">
+                  <Loader2 className="w-7 h-7 animate-spin text-[#193D33] dark:text-[#C8AA72] mb-3" />
+                  <p className="text-sm text-[#5C5D57] dark:text-[#A6A8A0]">
+                    جاري تحميل تفاصيل الكتاب...
+                  </p>
+                </div>
+              );
+            }
             return (
               <div className="max-w-3xl mx-auto px-4 py-20 text-center">
                 <h1 className="font-editorial text-3xl font-bold mb-3">
@@ -1188,7 +1259,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                     <div className="aspect-[3/4] max-w-sm mx-auto bg-[#193D33] border border-[#DDD5C4] dark:border-[#323732] rounded-sm overflow-hidden">
                       {book.coverUrl ? (
                         <img
-                          src={book.coverUrl}
+                          src={assetUrl(book.coverUrl)}
                           alt={`غلاف كتاب ${book.title} — الكاتب جهاد حجاج`}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
@@ -1344,9 +1415,29 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                         </p>
                       )}
 
-                      {book.fullDescription && (
+                      {book.fullDescription ? (
                         <div className="prose prose-stone max-w-2xl text-sm sm:text-base text-[#5C5D57] dark:text-[#A6A8A0] leading-loose whitespace-pre-line">
                           {book.fullDescription}
+                        </div>
+                      ) : detailLoading ? (
+                        <div className="flex items-center gap-2 text-xs text-[#5C5D57] dark:text-[#A6A8A0]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>جاري تحميل الوصف الكامل...</span>
+                        </div>
+                      ) : (
+                        <div className="rounded-sm border border-[#DDD5C4] dark:border-[#323732] px-4 py-3 text-xs text-[#5C5D57] dark:text-[#A6A8A0] flex flex-wrap items-center gap-3">
+                          <span>{detailError || 'لم يتم إدراج وصف تفصيلي لهذا الكتاب.'}</span>
+                          {detailError && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate({ page: 'book_detail', slug: route.slug })
+                              }
+                              className="font-semibold text-[#193D33] dark:text-[#C8AA72] hover:underline"
+                            >
+                              إعادة المحاولة
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1569,7 +1660,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                   <div className="aspect-[3/4] bg-[#193D33] border border-[#B2945D]/40 rounded-sm overflow-hidden flex items-center justify-center p-6 text-center text-[#F5F0E6]">
                     {portraitSource ? (
                       <img
-                        src={portraitSource}
+                        src={assetUrl(portraitSource)}
                         alt="الكاتب جهاد حجاج"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
@@ -1730,7 +1821,7 @@ export const PublicViews: React.FC<PublicLayoutProps> = ({
                         <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-[#DDD5C4]/60 dark:border-[#323732] text-xs">
                           {art.scannedImageUrl && (
                             <a
-                              href={art.scannedImageUrl}
+                              href={assetUrl(art.scannedImageUrl)}
                               target="_blank"
                               rel="noreferrer"
                               className="inline-flex items-center gap-1 text-[#193D33] dark:text-[#C8AA72] hover:underline"

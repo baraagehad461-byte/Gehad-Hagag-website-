@@ -3,6 +3,7 @@ import {
   asc,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNull,
@@ -191,6 +192,13 @@ export async function getPublicBootstrapData() {
   try {
     await ensureInitialSystemDefaults();
 
+    // `full_description` is intentionally NOT selected: the public bootstrap is
+    // fetched by every anonymous visitor, the listing/cards/SEO never need the
+    // long description, and it is loaded on demand from
+    // GET /api/public/books/:slug when a visitor opens a book detail page.
+    const { fullDescription: _omittedFullDescription, ...publicBookColumns } =
+      getTableColumns(books);
+
     const [settingsRows, profileRows, allCats, allSeries, publishedBooks, bookCatRows, seriesBookRows] =
       await Promise.all([
         db.select().from(siteSettings).limit(1),
@@ -206,7 +214,7 @@ export async function getPublicBootstrapData() {
           .where(eq(series.isVisible, true))
           .orderBy(asc(series.sortOrder), asc(series.id)),
         db
-          .select()
+          .select(publicBookColumns)
           .from(books)
           .where(and(eq(books.status, 'published'), isNull(books.deletedAt)))
           .orderBy(desc(books.publicationYear), desc(books.createdAt)),
@@ -287,6 +295,87 @@ export async function getPublicBootstrapData() {
   }
 }
 
+export function getPublicBookSearchDescriptions() {
+  return db
+    .select({ id: books.id, description: books.fullDescription })
+    .from(books)
+    .where(and(eq(books.status, 'published'), isNull(books.deletedAt)));
+}
+
+/**
+ * Public book detail lookup: only published, non-deleted books are visible.
+ * Returns the full record (including `fullDescription`, which the bootstrap
+ * payload deliberately omits) enriched with its visible categories and series.
+ */
+export async function getPublicBookBySlug(slug: string) {
+  try {
+    const normalizedSlug = String(slug || '').trim();
+    if (!normalizedSlug) return null;
+
+    const [book] = await db
+      .select()
+      .from(books)
+      .where(
+        and(
+          eq(books.slug, normalizedSlug),
+          eq(books.status, 'published'),
+          isNull(books.deletedAt)
+        )
+      )
+      .limit(1);
+    if (!book) return null;
+
+    const [categoryLinks, seriesLinks] = await Promise.all([
+      db.select().from(bookCategories).where(eq(bookCategories.bookId, book.id)),
+      db
+        .select()
+        .from(seriesBooks)
+        .where(eq(seriesBooks.bookId, book.id))
+        .orderBy(asc(seriesBooks.volumeNumber)),
+    ]);
+
+    const categoryIds = categoryLinks.map((link) => link.categoryId);
+    const seriesIds = seriesLinks.map((link) => link.seriesId);
+
+    const [visibleCategories, visibleSeries] = await Promise.all([
+      categoryIds.length
+        ? db
+            .select()
+            .from(categories)
+            .where(
+              and(
+                inArray(categories.id, categoryIds),
+                eq(categories.isVisible, true),
+                eq(categories.isArchived, false)
+              )
+            )
+            .orderBy(asc(categories.sortOrder), asc(categories.id))
+        : Promise.resolve([]),
+      seriesIds.length
+        ? db.select().from(series).where(and(inArray(series.id, seriesIds), eq(series.isVisible, true)))
+        : Promise.resolve([]),
+    ]);
+
+    const seriesMap = new Map(visibleSeries.map((s) => [s.id, s]));
+
+    return {
+      ...book,
+      categories: visibleCategories,
+      seriesLinks: seriesLinks
+        .filter((link) => seriesMap.has(link.seriesId))
+        .map((link) => ({
+          seriesId: link.seriesId,
+          seriesTitle: seriesMap.get(link.seriesId)!.title,
+          seriesSlug: seriesMap.get(link.seriesId)!.slug,
+          volumeNumber: link.volumeNumber,
+        })),
+    };
+  } catch (error) {
+    console.error('Failed to load public book detail:', error);
+    throw new Error('تعذر تحميل تفاصيل الكتاب حالياً.', { cause: error });
+  }
+}
+
 export async function resolvePublicSlugRedirect(entityType: string, slug: string) {
   try {
     const redirects = await db
@@ -302,7 +391,9 @@ export async function resolvePublicSlugRedirect(entityType: string, slug: string
   }
 }
 
-export async function getAdminCompleteData() {
+export async function getAdminCompleteData(role: string) {
+  const canManageUsers = role === 'super_admin';
+  const canManageNewsletter = canManageUsers || role === 'admin';
   try {
     await ensureInitialSystemDefaults();
 
@@ -330,10 +421,10 @@ export async function getAdminCompleteData() {
       db.select().from(seriesBooks).orderBy(asc(seriesBooks.volumeNumber)),
       db.select().from(bookFiles).orderBy(desc(bookFiles.createdAt)),
       db.select().from(articles).orderBy(desc(articles.updatedAt), desc(articles.id)),
-      db.select().from(users).orderBy(asc(users.id)),
-      db.select().from(adminInvitations).orderBy(desc(adminInvitations.createdAt)),
-      db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(50),
-      db.select().from(newsletterSubscribers).orderBy(desc(newsletterSubscribers.createdAt)),
+      canManageUsers ? db.select().from(users).orderBy(asc(users.id)) : Promise.resolve([]),
+      canManageUsers ? db.select().from(adminInvitations).orderBy(desc(adminInvitations.createdAt)) : Promise.resolve([]),
+      canManageUsers ? db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(50) : Promise.resolve([]),
+      canManageNewsletter ? db.select().from(newsletterSubscribers).orderBy(desc(newsletterSubscribers.createdAt)) : Promise.resolve([]),
     ]);
 
     const fileMap = new Map(allFiles.map((f) => [f.id, f]));

@@ -1,0 +1,7 @@
+# Gehad Hagag MCP — Streamable HTTP (gehad-mcp.service على 18175)
+# ملاحظة أمنية: توكن الوصول جزء من مسار الـURL، فالسايت ده بدون access log
+# (Caddy لا يسجّل الوصول إلا لو أضفت توجيه log، فلا تضفه هنا أبدًا).
+gehad-mcp.169-58-168-29.sslip.io {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:18175
+}
